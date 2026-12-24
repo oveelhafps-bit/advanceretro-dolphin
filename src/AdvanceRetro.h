@@ -48,9 +48,6 @@ void AttachWindow(void* display, void* window);
 // O Dolphin já leu a configuração dele: põe por cima o que o modo integrado precisa (nada disso é gravado)
 void Configure();
 
-// O jogo mudou (ou vai começar): o Dolphin acabou de ler os controles da configuração dele, e os do app voltam a valer
-void ReloadControls();
-
 // Uma volta do laço principal: trata os comandos do app. Devolve false quando é para fechar o jogo
 bool Tick();
 

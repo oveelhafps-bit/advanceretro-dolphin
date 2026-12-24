@@ -33,7 +33,7 @@ static u32 cartao(int grava) { // 1 = gravou; 2 = achou o que gravou antes
 int main(void) {
   VIDEO_Init(); PAD_Init();
 #ifdef HW_RVL
-  WPAD_Init(); WPAD_SetDataFormat(WPAD_CHAN_ALL, WPAD_FMT_BTNS_ACC_IR); WPAD_SetVRes(WPAD_CHAN_ALL, 640, 480);
+  WPAD_Init(); WPAD_SetVRes(WPAD_CHAN_ALL, 640, 480);
 #endif
   GXRModeObj* m = &TVNtsc480IntDf; void* xfb[2]; for (int i = 0; i < 2; i++) xfb[i] = MEM_K0_TO_K1(SYS_AllocateFramebuffer(m));
   VIDEO_Configure(m); VIDEO_SetNextFramebuffer(xfb[0]); VIDEO_SetBlack(FALSE); VIDEO_Flush(); VIDEO_WaitVSync();
@@ -63,10 +63,11 @@ int main(void) {
       quad(480, y - 20, 90, 90, 0x000000FF); quad(521 + PAD_StickX(c) * 38 / 128, y + 21 - PAD_StickY(c) * 38 / 128, 8, 8, 0xFFFFFFFF);
     }
 #else
+    if (n == 240) WPAD_SetDataFormat(WPAD_CHAN_ALL, WPAD_FMT_BTNS_ACC_IR); // depois de o Nunchuk se apresentar: junto com a câmera, a libogc se perde
     WPAD_ScanPads();
     for (int c = 0; c < 2; c++) {
       WPADData* d = WPAD_Data(c); volatile u32* e = &estado[12 + c * 12]; u32 tipo = 0; int ok = WPAD_Probe(c, &tipo) == WPAD_ERR_NONE;
-      e[0] = ok; e[1] = ok ? d->btns_h : 0; e[2] = ok ? d->ir.valid : 0; e[3] = (u32)(s32)d->ir.x; e[4] = (u32)(s32)d->ir.y; e[5] = ok ? d->exp.type : 0; e[6] = 0;
+      e[0] = ok; e[1] = ok ? d->btns_h : 0; e[2] = ok ? d->ir.valid : 0; e[3] = (u32)(s32)d->ir.x; e[4] = (u32)(s32)d->ir.y; e[5] = ok ? (d->exp.type ? d->exp.type : tipo) : 0; e[11] = ok ? tipo << 16 | d->exp.type << 8 | (d->data_present & 0xff) : 0; e[6] = 0;
       if (ok && d->exp.type == WPAD_EXP_NUNCHUK) e[6] = d->exp.nunchuk.js.pos.x << 8 | d->exp.nunchuk.js.pos.y;
       if (ok && d->exp.type == WPAD_EXP_CLASSIC) e[6] = d->exp.classic.btns;
       e[7] = (u32)(s32)(d->gforce.x * 100); e[8] = (u32)(s32)(d->gforce.y * 100); e[9] = (u32)(s32)(d->gforce.z * 100);

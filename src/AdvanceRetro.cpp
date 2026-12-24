@@ -291,7 +291,7 @@ namespace
 		std::atomic_bool drawn{false}; // o jogo já mostrou o primeiro quadro
 		std::atomic_bool ticking{false}; // o laço principal já está rodando
 		std::atomic_bool channel_lost{false};
-		std::atomic_bool controls_dirty{true}; // os controles precisam ser montados de novo
+		std::atomic_bool controls_dirty{false}; // os controles precisam ser montados de novo
 		std::atomic_bool paused{false};
 		std::atomic<double> fps{0.0};
 
@@ -591,6 +591,13 @@ namespace
 	using Pushes = std::array<std::array<std::vector<Push>, SideCount>, PLAYERS>;
 	Pushes& s_pushes = *new Pushes;
 
+	// o que saiu do arquivo do app, pronto para os controles do Dolphin. O Dolphin lê a configuração dele em outra thread ao
+	// começar o jogo: ali entra a nossa no lugar (senão o Nunchuk, por exemplo, sairia e voltaria por um instante)
+	std::recursive_mutex& s_controls_mutex = *new std::recursive_mutex; // vale também para s_pads e s_pushes
+	std::array<Common::IniFile::Section, PLAYERS>& s_gc = *new std::array<Common::IniFile::Section, PLAYERS>;
+	std::array<Common::IniFile::Section, PLAYERS>& s_wii = *new std::array<Common::IniFile::Section, PLAYERS>;
+	bool s_controls_built = false;
+
 	// botão do controle no arquivo do app → nome dele no SDL do Dolphin
 	struct PadName
 	{
@@ -682,10 +689,23 @@ namespace
 
 	// lê o arquivo do app e monta os controles. Roda de novo quando um controle é ligado ou desligado, quando o jogo muda e
 	// quando o app pede ("pads")
+	void ApplyControls(InputConfig* config, std::array<Common::IniFile::Section, PLAYERS>& sections)
+	{
+		if (config->ControllersNeedToBeCreated())
+			return;
+		for (int i = 0; i < std::min(config->GetControllerCount(), PLAYERS); i++)
+		{
+			ControllerEmu::EmulatedController* const controller = config->GetController(i);
+			controller->LoadConfig(&sections[i]);
+			controller->UpdateReferences(g_controller_interface);
+		}
+	}
+
 	bool BuildControls()
 	{
 		if (!g_controller_interface.IsInit())
 			return true;
+		std::lock_guard lock(s_controls_mutex);
 		const ciface::Core::DeviceQualifier ours("AdvanceRetro", 0, "App");
 		if (!g_controller_interface.FindDevice(ours))
 			g_controller_interface.AddDevice(std::make_shared<AppDevice>());
@@ -706,7 +726,11 @@ namespace
 		File::OpenFStream(file, s_state.controls_file, std::ios_base::in);
 		if (!file)
 			return false;
-		std::array<Common::IniFile::Section, PLAYERS> gc, wii;
+		auto& gc = s_gc;
+		auto& wii = s_wii;
+		gc = {};
+		wii = {};
+		s_controls_built = true;
 		for (size_t i = 0; i < PLAYERS; i++)
 		{
 			gc[i].Set("Device", std::string(DEVICE));
@@ -771,24 +795,27 @@ namespace
 			if (s_in.remote[i].on.load())
 				players = std::max(players, i + 1);
 		}
-		const auto load = [](InputConfig* config, std::array<Common::IniFile::Section, PLAYERS>& sections) {
-			for (int i = 0; i < std::min(config->GetControllerCount(), PLAYERS); i++)
-			{
-				ControllerEmu::EmulatedController* const controller = config->GetController(i);
-				controller->LoadConfig(&sections[i]);
-				controller->UpdateReferences(g_controller_interface);
-			}
-		};
-		if (!Pad::GetConfig()->ControllersNeedToBeCreated())
-			load(Pad::GetConfig(), gc);
-		if (!Wiimote::GetConfig()->ControllersNeedToBeCreated())
-			load(Wiimote::GetConfig(), wii);
+		ApplyControls(Pad::GetConfig(), gc);
+		ApplyControls(Wiimote::GetConfig(), wii);
 		for (int i = 0; i < PLAYERS; i++)
 		{
 			SetIfChanged(Config::GetInfoForSIDevice(i),
 				use_gc && i < players ? SerialInterface::SIDEVICE_GC_CONTROLLER : SerialInterface::SIDEVICE_NONE);
 			SetIfChanged(Config::GetInfoForWiimoteSource(i), use_wii && i < players ? WiimoteSource::Emulated : WiimoteSource::None);
 		}
+		return true;
+	}
+
+	// o Dolphin vai ler a configuração de controles dele: a do app entra no lugar. false = deixa ele ler a dele
+	bool LoadInstead(InputConfig& config)
+	{
+		std::lock_guard lock(s_controls_mutex);
+		const bool is_gc = &config == Pad::GetConfig(), is_wii = &config == Wiimote::GetConfig();
+		if (s_state.controls_file.empty() || (!is_gc && !is_wii))
+			return false;
+		if (!s_controls_built)
+			return BuildControls();
+		ApplyControls(&config, is_gc ? s_gc : s_wii);
 		return true;
 	}
 
@@ -874,6 +901,7 @@ namespace
 	// a alavanca (ou as teclas) empurra o ponto, como num mouse de controle: soltou, ele fica onde está
 	void PointWithSticks(float seconds)
 	{
+		std::lock_guard lock(s_controls_mutex);
 		for (size_t p = 0; p < PLAYERS; p++)
 		{
 			const auto pushed = [p](Side side) {
@@ -1601,13 +1629,9 @@ void AdvanceRetro::Configure()
 		if (!s_state.drawn.load(std::memory_order_relaxed))
 			s_state.drawn.store(true);
 	}));
+	InputConfig::s_load_instead = LoadInstead;
 	s_hooks.push_back(g_controller_interface.RegisterDevicesChangedCallback([] { s_state.controls_dirty = true; }));
 	State::SetOnAfterLoadCallback([] { Send("{\"ev\":\"loaded\"}"); });
-}
-
-void AdvanceRetro::ReloadControls()
-{
-	s_state.controls_dirty = true;
 }
 
 bool AdvanceRetro::Tick()
@@ -1633,7 +1657,6 @@ bool AdvanceRetro::Tick()
 		s_state.running_sent = true;
 		if (s_state.aspect == 1)
 			std::find_if(std::begin(SETTINGS), std::end(SETTINGS), [](const Setting& s) { return s.key == "aspect"; })->apply(1); // só agora se sabe se é Wii
-		s_state.controls_dirty = true; // o Dolphin lê a configuração dele ao começar o jogo; a do app vale por cima
 		Send("{\"ev\":\"progress\",\"text\":\"\",\"done\":0,\"total\":0}");
 		SendState("running");
 		ShowIfReady();

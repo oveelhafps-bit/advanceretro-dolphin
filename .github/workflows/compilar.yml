@@ -68,3 +68,57 @@ jobs:
         with: { name: AdvanceRetro-GameCube-Wii, path: pronto, if-no-files-found: error }
       - uses: actions/upload-artifact@v4
         with: { name: Sys, path: sys, if-no-files-found: error }
+
+  testar:
+    name: Testar no Windows
+    needs: [windows]
+    if: ${{ !cancelled() && (needs.windows.result == 'success' || inputs.compilacao) }}
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: ar }
+      - name: Windows em português do Brasil
+        shell: pwsh
+        run: |
+          Set-Culture pt-BR
+          Set-WinHomeLocation -GeoId 32
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@v4
+        with: { name: AdvanceRetro-GameCube-Wii, path: emulador, run-id: "${{ inputs.compilacao || github.run_id }}", github-token: "${{ github.token }}" }
+      - uses: actions/download-artifact@v4
+        with: { name: Sys, path: sys, run-id: "${{ inputs.compilacao || github.run_id }}", github-token: "${{ github.token }}" }
+      - name: Electron e vídeo por software
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          cp -r sys/Sys/. emulador/Sys/
+          mkdir el && (cd el && npm init -y > /dev/null && npm i --no-audit --no-fund electron@44.9.3 && node node_modules/electron/install.js)
+          # a máquina não tem placa de vídeo: Vulkan pelo processador (lavapipe, do Mesa) e o carregador oficial. Só no teste
+          gh release download -R pal1000/mesa-dist-win -p 'mesa3d-*-release-msvc.7z' -D mesa && 7z x -y -omesa mesa/*.7z x64 > /dev/null && ls mesa/x64 | grep -i lvp
+          curl -sSfL -o vk.zip https://sdk.lunarg.com/sdk/download/latest/windows/vulkan-runtime-components.zip && 7z x -y -ovk vk.zip > /dev/null
+          cp "$(find vk -path '*x64*' -name vulkan-1.dll | head -1)" /c/Windows/System32/
+          reg add 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers' //v "$(cygpath -w "$PWD/mesa/x64/lvp_icd.x86_64.json")" //t REG_DWORD //d 0 //f
+      - name: Testar
+        run: |
+          falhou=0
+          roda() { # nome, modo, vídeo
+            echo "== $1"; mkdir -p "saida/$1"
+            DOLPHIN="$(cygpath -w "$PWD/emulador/DolphinNoGUI.exe")" SAIDA="$(cygpath -w "$PWD/saida/$1")" MODO=$2 VIDEO=$3 timeout 420 el/node_modules/electron/dist/electron.exe ar/teste/janela.cjs || falhou=1
+            taskkill //F //IM DolphinNoGUI.exe > /dev/null 2>&1 || true
+          }
+          roda gamecube gc Vulkan
+          roda wii wii Vulkan
+          roda gamecube-d3d11 gc D3D
+          roda gamecube-d3d12 pausado D3D12
+          roda pausado pausado Vulkan
+          roda queda queda Vulkan
+          roda estragado estragado Vulkan
+          IGNORA=1 COM_PLACA=1 roda como-o-app gc Vulkan
+          COM_PLACA=1 roda com-placa-d3d11 pausado D3D
+          exit $falhou
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: resultado-do-teste, path: saida }

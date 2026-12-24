@@ -11,6 +11,7 @@ AQUI = os.path.dirname(os.path.abspath(__file__))
 NOGUI = 'Source/Core/DolphinNoGUI/'
 INC = '#include "DolphinNoGUI/AdvanceRetro.h"\n'
 MAIN, PLAT, WIN, X11 = NOGUI + 'MainNoGUI.cpp', NOGUI + 'Platform.cpp', NOGUI + 'PlatformWin32.cpp', NOGUI + 'PlatformX11.cpp'
+INP = 'Source/Core/InputCommon/InputConfig'
 
 # arquivo, trecho original, trecho novo
 GANCHOS = [
@@ -19,7 +20,9 @@ GANCHOS = [
     (MAIN, 'int main(const int argc, char* argv[])\n{\n', 'int main(int argc, char* argv[])\n{\n  AdvanceRetro::Start(argc, argv);\n\n'),
     (MAIN, '  UICommon::Init();\n  UICommon::InitControllers(wsi);\n', '  UICommon::Init();\n  AdvanceRetro::Configure();\n  UICommon::InitControllers(wsi);\n'),
     (MAIN, '    fprintf(stderr, "Could not boot the specified file\\n");\n', '    fprintf(stderr, "Could not boot the specified file\\n");\n    AdvanceRetro::BootFailed();\n'),
-    (MAIN, 'void Host_TitleChanged()\n{\n', 'void Host_TitleChanged()\n{\n  AdvanceRetro::ReloadControls();\n'),
+    # controles: quando o Dolphin vai ler a configuração dele, a do app entra no lugar
+    (INP + '.h', '  bool LoadConfig();\n', '  bool LoadConfig();\n  static inline bool (*s_load_instead)(InputConfig& config) = nullptr; // AdvanceRetro\n'),
+    (INP + '.cpp', 'bool InputConfig::LoadConfig()\n{\n', 'bool InputConfig::LoadConfig()\n{\n  if (s_load_instead && s_load_instead(*this))\n    return true;\n\n'),
     # laço principal: os comandos do app
     (PLAT, '#include "DolphinNoGUI/Platform.h"\n', '#include "DolphinNoGUI/Platform.h"\n' + INC),
     (PLAT, 'void Platform::UpdateRunningFlag()\n{\n', 'void Platform::UpdateRunningFlag()\n{\n  if (!AdvanceRetro::Tick())\n    m_running.Clear();\n'),

@@ -54,7 +54,7 @@ app.whenReady().then(async () => {
   const parent = w.getNativeWindowHandle().readUInt32LE(0); console.log('janela', parent, s.address);
   let jogo = path.join(__dirname, 'programas', WII ? 'teste-wii.dol' : 'teste-gamecube.dol');
   if (MODO === 'estragado') { jogo = path.join(SAIDA, 'estragado.iso'); fs.writeFileSync(jogo, crypto.randomBytes(500000)); }
-  const p = spawn(DOLPHIN, ['-u', USER, '--ar-ipc', s.address, '--ar-parent', String(parent), '--ar-controles', BOT, '--config=Dolphin.Core.GFXBackend=' + VIDEO, '-e', jogo],
+  const p = spawn(DOLPHIN, ['-u', USER, '--ar-ipc', s.address, '--ar-parent', String(parent), '--ar-controles', BOT, '--config=Dolphin.Core.GFXBackend=' + VIDEO, ...(process.env.MAIS ? process.env.MAIS.split(' ') : []), '-e', jogo],
     { cwd: path.dirname(DOLPHIN), env: { ...process.env, AR_IPC_TOKEN: s.token }, windowsHide: true, stdio: process.env.IGNORA ? 'ignore' : ['ignore', fs.openSync(path.join(SAIDA, 'saida.txt'), 'w'), fs.openSync(path.join(SAIDA, 'erros.txt'), 'w')] });
   let saiu = null; p.on('exit', (c, g) => { saiu = [c, g].join(); console.log('    saiu', saiu); });
   const raw = l => s.raw(l), ack = async l => { const n = evs.length; raw(l); const c = l.split(' ')[0]; const r = await ate(() => evs.slice(n).find(e => (e.ev === 'ack' || e.ev === 'error') && e.cmd === c)); return r ? r.ev + (r.message ? ':' + r.message : '') : 'nada'; };
@@ -65,7 +65,7 @@ app.whenReady().then(async () => {
   // memória do console: é nela que o programa de teste deixa o que recebeu dos controles
   const BASE = parseInt(require('./programas/estado.json')[WII ? 'wii' : 'gc'], 16);
   const le = async (i, n = 1) => { const a = (BASE + i * 4).toString(16), k = evs.length; raw(`peek ${a} ${n * 4}`); const r = await ate(() => evs.slice(k).find(e => e.ev === 'mem' && e.addr === a), 3000); return r ? r.hex.match(/.{8}/g).map(x => parseInt(x, 16)) : Array(n).fill(0); };
-  const VK = { Escape: 27, F3: 114, F11: 122, k: 75, q: 81, j: 74, g: 71, Return: 13, Right: 39, Up: 38, z: 90, space: 32, 1: 49 };
+  const VK = { Escape: 27, F3: 114, F11: 122, k: 75, q: 81, j: 74, g: 71, t: 84, Return: 13, Right: 39, Up: 38, z: 90, space: 32, 1: 49 };
   // tecla do sistema na janela do jogo, como uma pessoa; `durante` roda com ela apertada
   const teclaBaixo = (k, baixo) => WIN ? ps(`Add-Type -Name U -Namespace M -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte v, byte s, uint f, UIntPtr e); [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint c, uint t);'; $s=[byte][M.U]::MapVirtualKey(${VK[k]},0); [M.U]::keybd_event(${VK[k]},$s,${(k === 'Right' || k === 'Up' ? 1 : 0) + (baixo ? 0 : 2)},[UIntPtr]::Zero)`) : execFileSync('xdotool', [baixo ? 'keydown' : 'keyup', k]);
   const segurando = async (k, durante) => { teclaBaixo(k, true); await sleep(400); const r = await durante(); teclaBaixo(k, false); await sleep(300); return r; };
@@ -86,7 +86,7 @@ app.whenReady().then(async () => {
   mouse(500, 300, 1); await sleep(800);
   if (WII) {
     const e = async (i, j = 0) => (await le(12 + j * 12 + i))[0], sinal = v => v | 0;
-    ok('controle do Wii ligado', await ate(async () => (await e(0)) === 1, 15000)); ok('Nunchuk ligado', await ate(async () => (await e(5)) === 1, 8000), await e(5));
+    ok('controle do Wii ligado', await ate(async () => (await e(0)) === 1, 15000)); ok('Nunchuk ligado', await ate(async () => (await e(5)) === 1, 8000), [await e(5), (await e(11)).toString(16)]);
     ok('K é o A', (await segurando('k', () => e(1))) & 8); ok('J é o B', (await segurando('j', () => e(1))) & 4); ok('1 é o 1', (await segurando('1', () => e(1))) & 2);
     const a = await segurando('Right', () => e(6)), a0 = await e(6); ok('seta para a direita anda com o Nunchuk', (a >> 8) > (a0 >> 8) + 60, a0.toString(16) + ' → ' + a.toString(16));
     mouse(500, 350); await sleep(700); const m = [await e(2), sinal(await e(3)), sinal(await e(4))]; ok('apontando para o meio', m[0] === 1 && Math.abs(m[1] - 320) < 40 && Math.abs(m[2] - 240) < 70, m.join());
@@ -95,7 +95,7 @@ app.whenReady().then(async () => {
     raw('input 1 0 128 128 0 128'); await sleep(500); raw('input 1 0 128 128 128 128'); await sleep(400); const l = sinal(await e(3)); await sleep(500); const l2 = sinal(await e(3)); ok('alavanca direita empurra o ponto, e ele fica', l < d[1] - 40 && Math.abs(l2 - l) < 6, [d[1], l, l2].join()); raw('input 1 off'); await segurando('g', () => 0); const l3 = sinal(await e(3)); ok('a tecla também empurra', l3 > l2 + 60, l3);
     raw('input 2 1 128 128 128 128'); ok('o jogador 2 entra, com o A apertado', await ate(async () => (await e(0, 1)) === 1 && ((await e(1, 1)) & 8), 15000)); raw('input 2 off'); ok('e sai', await ate(async () => (await e(0, 1)) === 0, 10000));
     const g = await segurando('space', async () => { let max = 0; for (let i = 0; i < 12; i++) max = Math.max(max, ...[7, 8, 9].map(() => 0), Math.abs(sinal(await e(8)))); return max; }), g0 = Math.abs(sinal(await e(8))); ok('Espaço balança o controle', g > g0 + 60, g0 + ' → ' + g);
-    escreve(WI('None', true)); await ack('pads'); ok('controle deitado, sem Nunchuk', await ate(async () => (await e(5)) !== 1, 8000), await e(5)); await sleep(500); ok('deitado: a gravidade muda de lado', Math.abs(sinal(await e(8))) < 30 || Math.abs(sinal(await e(7))) > 60, [7, 8, 9].map(() => '').join() + sinal(await e(7)) + ',' + sinal(await e(8)) + ',' + sinal(await e(9)));
+    escreve(WI('None', true)); await ack('pads'); ok('controle deitado, sem Nunchuk', await ate(async () => (await e(5)) !== 1, 8000), await e(5)); await sleep(500); ok('deitado: o direcional gira junto', (await segurando('t', () => e(1))) & 0x0f00 && !((await segurando('t', () => e(1))) & 0x0800), (await segurando('t', () => e(1))).toString(16));
     escreve(WI('Classic')); await ack('pads'); ok('controle clássico', await ate(async () => (await e(5)) === 2, 8000), await e(5)); ok('K é o A do clássico', (await segurando('k', () => e(6))) !== 0);
   } else {
     const bot = async j => (await le(2 + j))[0], ligado = async j => ((await le(10))[0] >> j) & 1, eixo = v => (v << 24) >> 24, A = 0x1000000, B = 0x2000000, START = 0x10000000; // botões, alavanca X e Y
