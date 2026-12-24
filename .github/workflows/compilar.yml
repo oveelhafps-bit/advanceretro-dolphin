@@ -1,0 +1,70 @@
+name: Compilar e testar
+
+# Compila o Dolphin (sem a janela própria) com o modo integrado, a partir do commit de BASE.
+on:
+  workflow_dispatch:
+    inputs:
+      compilacao:
+        description: Só testar o emulador de uma compilação que já terminou (número da execução)
+        default: ''
+  push:
+    branches: [principal]
+    paths: [BASE, aplicar.py, "src/**", "filtros/**", "teste/**", ".github/workflows/compilar.yml"]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: compilar-${{ inputs.compilacao || 'nova' }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  windows:
+    name: Windows
+    if: ${{ !inputs.compilacao }}
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: ar }
+      - name: Baixar o Dolphin e pôr o modo integrado
+        run: |
+          git config --global core.longpaths true
+          git clone -q --filter=blob:none https://github.com/dolphin-emu/dolphin dolphin
+          cd dolphin && git checkout -q "$(cat ../ar/BASE)" && git log -1 --format='%H %cd'
+          git submodule update -q --init --depth 1 --jobs 8 $(git config -f .gitmodules --get-regexp path | awk '{print $2}' | grep -v 'Externals/Qt\|FFmpeg-bin\|gtest\|libadrenotools')
+          python ../ar/aplicar.py . && git diff --stat
+      - uses: hendrikmuhs/ccache-action@v1.2.21
+        with: { append-timestamp: false, max-size: 1500M, key: "win-${{ hashFiles('ar/BASE') }}-${{ github.run_id }}", restore-keys: "win-${{ hashFiles('ar/BASE') }}" }
+      - name: Compilar
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          Import-Module (Join-Path $vs 'Common7\Tools\Microsoft.VisualStudio.DevShell.dll')
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          cl 2>&1 | Select-Object -First 1
+          cmake --fresh -G Ninja -S dolphin -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DENABLE_NOGUI=ON -DENABLE_QT=OFF -DENABLE_TESTS=OFF -DENABLE_CLI_TOOL=OFF -DUSE_DISCORD_PRESENCE=OFF -DUSE_MGBA=OFF -DENABLE_AUTOUPDATE=OFF -DUSE_RETRO_ACHIEVEMENTS=OFF -DENABLE_ANALYTICS=OFF -DENCODE_FRAMEDUMPS=OFF -DUSE_UPNP=OFF -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          if ($LASTEXITCODE) { exit 1 }
+          cmake --build build --parallel $env:NUMBER_OF_PROCESSORS --target dolphin-nogui
+          if ($LASTEXITCODE) { exit 1 }
+          Get-ChildItem build\Binaries
+      - name: Montar o pacote
+        run: |
+          # o emulador leva junto as nossas mudanças e a licença (GPL-2.0 ou posterior)
+          mkdir -p pronto/codigo-advanceretro pronto/Sys/Shaders
+          cp build/Binaries/DolphinNoGUI.exe pronto/ && cp build/Binaries/*.dll pronto/ 2>/dev/null || true
+          cp ar/filtros/*.glsl pronto/Sys/Shaders/ && cp -r dolphin/LICENSES dolphin/COPYING pronto/
+          cp -r ar/{BASE,aplicar.py,src,filtros,README.md,LICENSE} pronto/codigo-advanceretro/
+          printf '{ "emu": "dolphin", "proto": 1, "base": "2609a", "commit": "%s", "codigo": "https://github.com/%s/tree/%s" }\n' "$(cat ar/BASE)" "$GITHUB_REPOSITORY" "$GITHUB_SHA" > pronto/advanceretro-integrado.json
+          cat pronto/advanceretro-integrado.json; ls -la pronto; sha256sum pronto/DolphinNoGUI.exe
+          # para o teste: a pasta Sys inteira do Dolphin
+          mkdir -p sys && cp -r dolphin/Data/Sys sys/
+      - uses: actions/upload-artifact@v4
+        with: { name: AdvanceRetro-GameCube-Wii, path: pronto, if-no-files-found: error }
+      - uses: actions/upload-artifact@v4
+        with: { name: Sys, path: sys, if-no-files-found: error }
