@@ -1571,6 +1571,7 @@ void AdvanceRetro::Start(int& argc, char** argv)
 		s_state.requested = false;
 		return;
 	}
+	Common::RegisterMsgAlertHandler(OnAlert); // já agora: o Dolphin confere o arquivo do jogo antes de ler a configuração
 	Send("{\"ev\":\"state\",\"state\":\"starting\",\"game\":\"\"}");
 	std::thread(ReaderThread).detach();
 	std::thread(PerfThread).detach();

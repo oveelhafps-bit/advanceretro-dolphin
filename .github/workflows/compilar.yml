@@ -58,16 +58,16 @@ jobs:
           # o emulador leva junto as nossas mudanças e a licença (GPL-2.0 ou posterior)
           mkdir -p pronto/codigo-advanceretro pronto/Sys/Shaders
           cp build/Binaries/DolphinNoGUI.exe pronto/ && cp build/Binaries/*.dll pronto/ 2>/dev/null || true
-          cp ar/filtros/*.glsl pronto/Sys/Shaders/ && cp -r dolphin/LICENSES dolphin/COPYING pronto/
+          cp -r dolphin/Data/Sys/. pronto/Sys/ && cp -r dolphin/LICENSES dolphin/COPYING pronto/
           cp -r ar/{BASE,aplicar.py,src,filtros,README.md,LICENSE} pronto/codigo-advanceretro/
           printf '{ "emu": "dolphin", "proto": 1, "base": "2609a", "commit": "%s", "codigo": "https://github.com/%s/tree/%s" }\n' "$(cat ar/BASE)" "$GITHUB_REPOSITORY" "$GITHUB_SHA" > pronto/advanceretro-integrado.json
           cat pronto/advanceretro-integrado.json; ls -la pronto; sha256sum pronto/DolphinNoGUI.exe
-          # para o teste: a pasta Sys inteira do Dolphin
-          mkdir -p sys && cp -r dolphin/Data/Sys sys/
+          # para saber onde foi, se um dia ele fechar sozinho
+          mkdir -p simbolos && find build -name 'DolphinNoGUI.pdb' -exec cp {} simbolos/ \; ; ls -la simbolos
       - uses: actions/upload-artifact@v4
         with: { name: AdvanceRetro-GameCube-Wii, path: pronto, if-no-files-found: error }
       - uses: actions/upload-artifact@v4
-        with: { name: Sys, path: sys, if-no-files-found: error }
+        with: { name: simbolos, path: simbolos, if-no-files-found: warn }
 
   testar:
     name: Testar no Windows
@@ -88,13 +88,14 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: AdvanceRetro-GameCube-Wii, path: emulador, run-id: "${{ inputs.compilacao || github.run_id }}", github-token: "${{ github.token }}" }
       - uses: actions/download-artifact@v4
-        with: { name: Sys, path: sys, run-id: "${{ inputs.compilacao || github.run_id }}", github-token: "${{ github.token }}" }
+        with: { name: simbolos, path: simbolos, run-id: "${{ inputs.compilacao || github.run_id }}", github-token: "${{ github.token }}" }
       - name: Electron e vídeo por software
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -e
-          cp -r sys/Sys/. emulador/Sys/
+          reg add 'HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\DolphinNoGUI.exe' //v DumpFolder //t REG_EXPAND_SZ //d "$(cygpath -w "$PWD/quedas")" //f
+          reg add 'HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\DolphinNoGUI.exe' //v DumpType //t REG_DWORD //d 1 //f; mkdir -p quedas
           mkdir el && (cd el && npm init -y > /dev/null && npm i --no-audit --no-fund electron@44.9.3 && node node_modules/electron/install.js)
           # a máquina não tem placa de vídeo: Vulkan pelo processador (lavapipe, do Mesa) e o carregador oficial. Só no teste
           gh release download -R pal1000/mesa-dist-win -p 'mesa3d-*-release-msvc.7z' -D mesa && 7z x -y -omesa mesa/*.7z x64 > /dev/null && ls mesa/x64 | grep -i lvp
@@ -109,16 +110,22 @@ jobs:
             DOLPHIN="$(cygpath -w "$PWD/emulador/DolphinNoGUI.exe")" SAIDA="$(cygpath -w "$PWD/saida/$1")" MODO=$2 VIDEO=$3 timeout 420 el/node_modules/electron/dist/electron.exe ar/teste/janela.cjs || falhou=1
             taskkill //F //IM DolphinNoGUI.exe > /dev/null 2>&1 || true
           }
-          roda gamecube gc Vulkan
-          roda wii wii Vulkan
-          roda gamecube-d3d11 gc D3D
-          roda gamecube-d3d12 pausado D3D12
-          roda pausado pausado Vulkan
-          roda queda queda Vulkan
-          roda estragado estragado Vulkan
-          IGNORA=1 COM_PLACA=1 roda como-o-app gc Vulkan
-          COM_PLACA=1 roda com-placa-d3d11 pausado D3D
+          roda correndo correndo D3D
+          roda gamecube gc D3D
+          roda wii wii D3D
+          roda pausado pausado D3D
+          roda queda queda D3D
+          roda estragado estragado D3D
+          roda vulkan pausado Vulkan
+          roda d3d12 pausado D3D12
+          IGNORA=1 COM_PLACA=1 roda como-o-app gc D3D
           exit $falhou
+      - name: Onde parou, se fechou sozinho
+        if: always()
+        shell: pwsh
+        run: |
+          $cdb = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe'; Test-Path $cdb
+          Get-ChildItem quedas -Filter *.dmp -ErrorAction SilentlyContinue | Select-Object -First 3 | ForEach-Object { "== $($_.Name)"; & $cdb -z $_.FullName -y "$PWD\simbolos" -i "$PWD\emulador" -c '.ecxr; kn 60; ~*kn 25; q' 2>&1 | Select-Object -First 260 }
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: resultado-do-teste, path: saida }

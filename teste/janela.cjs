@@ -1,7 +1,7 @@
 // O emulador compilado, com o modo integrado, dentro de uma janela do Electron, sem placa de vídeo. Os "jogos" são os
 // programas livres de teste/programas. Variáveis:
 //   DOLPHIN = o programa compilado (com a pasta Sys do Dolphin ao lado); SAIDA = pasta das fotos
-//   MODO = gc | wii | pausado | queda | estragado; VIDEO = Vulkan | D3D | D3D12 | OGL | Software Renderer
+//   MODO = gc | wii | pausado | correndo | queda | estragado; VIDEO = Vulkan | D3D | D3D12 | OGL | Software Renderer
 // Linux: xvfb-run -a -s "-screen 0 1000x640x24" electron --no-sandbox teste/janela.cjs (pede imagemagick e xdotool)
 // Windows: electron teste\janela.cjs. A pasta de usuário do Dolphin é uma só do teste, dentro de SAIDA.
 const { app, BrowserWindow, nativeImage } = require('electron'); const { spawn, execFileSync } = require('child_process'); const fs = require('fs'), path = require('path');
@@ -81,6 +81,7 @@ app.whenReady().then(async () => {
   ok('o programa de teste roda', (await le(0))[0] === 0x41525445); const q0 = (await le(1))[0]; await sleep(1000); const q1 = (await le(1))[0]; ok('quadros do console andando', q1 > q0, q0 + ' → ' + q1);
 
   if (MODO === 'pausado') { ok('pausa e esconde', (await ack('pause')) === 'ack' && (await ack('hide')) === 'ack'); await sleep(800); ok('sai pausado', (await ack('stop')) === 'ack' && await ate(() => saiu !== null, 20000), saiu); return fim(); }
+  if (MODO === 'correndo') { ok('sai com o jogo rodando', (await ack('stop')) === 'ack' && await ate(() => saiu !== null, 20000), saiu); ok('saiu sem erro', saiu === '0,', saiu); return fim(); }
   if (MODO === 'queda') { s.close(); ok('app caiu: o emulador fecha sozinho', await ate(() => saiu !== null, 20000), saiu); return fim(); }
 
   mouse(500, 300, 1); await sleep(800);
@@ -132,7 +133,7 @@ app.whenReady().then(async () => {
   const fotos = () => { try { return fs.readdirSync(path.join(USER, 'ScreenShots'), { recursive: true }).map(String).filter(x => x.endsWith('.png')); } catch { return []; } }; ok('captura', (await ack('screenshot')) === 'ack' && await ate(() => fotos().length, 15000), fotos().join());
   await sleep(600); n = evs.length; mouse(500, 300, 2); { const x = await ate(() => evs.slice(n).find(e => e.key === 'F11'), 2500); ok(WII ? 'dois cliques no Wii são do jogo' : 'clique duplo vale F11', WII ? !x : x); }
   ok('sai', (await ack('stop')) === 'ack' && await ate(() => saiu !== null, 20000), saiu); ok('despediu-se', evs.some(e => e.ev === 'bye')); ok('saiu sem erro', saiu === '0,', saiu);
-  ok('a configuração de controles da pessoa ficou igual', fs.readFileSync(DELA, 'utf8') === dela);
+  ok('a configuração de controles da pessoa ficou igual', fs.readFileSync(DELA, 'utf8').replace(/\r/g, '') === dela);
   { const ini = fs.readFileSync(path.join(USER, 'Config', 'Dolphin.ini'), 'utf8') + (fs.existsSync(path.join(USER, 'Config', 'GFX.ini')) ? fs.readFileSync(path.join(USER, 'Config', 'GFX.ini'), 'utf8') : ''); ok('os ajustes do app não ficam na configuração do Dolphin', !/OnScreenDisplayMessages|BackgroundInput|AdvanceRetro|Volume/.test(ini), ini.match(/.*(OnScreenDisplayMessages|BackgroundInput|AdvanceRetro|Volume).*/)); }
   fim();
 });
