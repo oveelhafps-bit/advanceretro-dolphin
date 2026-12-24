@@ -38,7 +38,7 @@ jobs:
           git clone -q --filter=blob:none https://github.com/cemu-project/Cemu cemu
           cd cemu && git checkout -q "$(cat ../ar/BASE)" && git log -1 --format='%H %cd'
           for m in ZArchive cubeb Vulkan-Headers imgui; do git submodule update -q --init --recursive --depth 1 dependencies/$m; done
-          git submodule update -q --init --filter=blob:none dependencies/vcpkg
+          git submodule update -q --init dependencies/vcpkg # com a história toda: ele busca versões antigas das bibliotecas
           python ../ar/aplicar.py . && git diff --stat
       # as bibliotecas demoram: ficam guardadas de uma vez para a outra
       - uses: actions/cache/restore@v4
