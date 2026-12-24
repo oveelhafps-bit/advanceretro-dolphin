@@ -49,6 +49,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <windowsx.h>
+#include <mmsystem.h>
 #include <SDL_syswm.h>
 #else
 #include <SDL_syswm.h>
@@ -1877,6 +1878,15 @@ void AdvanceRetro::VBlank()
 }
 
 void AdvanceRetro::StateDone() { s_state.state_done = true; }
+
+bool AdvanceRetro::NoSoundCard()
+{
+#ifdef _WIN32
+	return IsActive() && waveOutGetNumDevs() == 0;
+#else
+	return false;
+#endif
+}
 
 bool AdvanceRetro::GameStopped(const std::string& message)
 {

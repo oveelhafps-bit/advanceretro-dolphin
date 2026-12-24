@@ -73,6 +73,9 @@ void VBlank();
 // O estado foi mesmo gravado ou aberto
 void StateDone();
 
+// o PC não tem saída de som: o jogo roda mudo, sem esperar por uma
+bool NoSoundCard();
+
 // O jogo parou por um erro (ou não abriu), ou a placa de vídeo não abriu. Devolvem true se o modo integrado cuidou
 bool GameStopped(const std::string& message);
 bool GraphicsFailed(const std::string& message);

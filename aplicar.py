@@ -11,6 +11,7 @@ AQUI = os.path.dirname(os.path.abspath(__file__))
 INC = '#include "AdvanceRetro.h"\n'
 NULLDC, UI, GUI, SDL = 'core/nullDC.cpp', 'core/ui/mainui.cpp', 'core/ui/gui.cpp', 'core/sdl/sdl.cpp'
 EMU, CFG, WIN = 'core/emulator.cpp', 'core/cfg/cfg.cpp', 'core/windows/winmain.cpp'
+AUDIO = 'core/audio/audiostream.cpp'
 
 # arquivo, trecho original, trecho novo
 GANCHOS = [
@@ -23,6 +24,9 @@ GANCHOS = [
     (NULLDC, '\t    NOTICE_LOG(SAVESTATE, "Loaded state ver %d', '\t\tAdvanceRetro::StateDone();\n\t    NOTICE_LOG(SAVESTATE, "Loaded state ver %d'),
     # o pedido de redesenhar só vem com a fila vazia: seguir depois dele, para a janela nunca prender o emulador
     (WIN, '\t\tDispatchMessage(&msg);\n\t}\n#endif\n}\n', '\t\tDispatchMessage(&msg);\n\t\tif (msg.message == WM_PAINT)\n\t\t\tbreak;\n\t}\n#endif\n}\n'),
+    # PC sem saída de som: o SDL esperaria 8 segundos por uma a cada pausa. Quando a pessoa ligar um fone, o próximo começo já acha
+    (AUDIO, '#include "emulator.h"\n', '#include "emulator.h"\n' + INC),
+    (AUDIO, '\tTermAudio();\n\n\tstd::string slug = config::AudioBackend;\n', '\tTermAudio();\n\tif (AdvanceRetro::NoSoundCard())\n\t\treturn;\n\n\tstd::string slug = config::AudioBackend;\n'),
     # nada do que muda aqui fica na configuração do Flycast
     (CFG, '#include "stdclass.h"\n', '#include "stdclass.h"\n' + INC),
     (CFG, 'static void saveFile()\n{\n', 'static void saveFile()\n{\n\tif (AdvanceRetro::IsActive())\n\t\treturn;\n'),
