@@ -29,6 +29,7 @@
 #include "AudioCommon/AudioCommon.h"
 #include "Common/Config/Config.h"
 #include "Common/FileUtil.h"
+#include "Common/IOFile.h"
 #include "Common/IniFile.h"
 #include "Common/Logging/Log.h"
 #include "Common/MsgHandler.h"
@@ -48,6 +49,7 @@
 #include "InputCommon/ControllerInterface/ControllerInterface.h"
 #include "InputCommon/ControllerInterface/CoreDevice.h"
 #include "InputCommon/InputConfig.h"
+#include "UICommon/UICommon.h"
 #include "VideoCommon/FrameDumper.h"
 #include "VideoCommon/PerformanceMetrics.h"
 #include "VideoCommon/VideoConfig.h"
@@ -311,6 +313,7 @@ namespace
 		bool pausing = false; // esperando a imagem do jogo ficar pronta para pausar
 		Clock::time_point pause_deadline{};
 		Clock::time_point last_tick{};
+		int aspect = 0;
 		int bx = 0, by = 0, bw = 1, bh = 1; // pixels físicos, relativos à área do app
 	};
 
@@ -391,8 +394,10 @@ namespace
 	{
 		// só o código do jogo (ex.: GALE01); qualquer outra coisa vai vazia
 		std::string id = SConfig::GetInstance().GetGameID();
-		if (id.size() < 4 || id.size() > 6 || id == "000000" ||
-			!std::all_of(id.begin(), id.end(), [](char c) { return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'); }))
+		const bool game = id.size() >= 4 && id.size() <= 6 && id != "000000" &&
+			std::all_of(id.begin(), id.end(), [](char c) { return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'); });
+		// programa livre (.dol, .elf): o Dolphin usa "ID-" e o nome do arquivo
+		if (!game && (!id.starts_with("ID-") || id.size() > 80))
 			id.clear();
 		Send(std::string("{\"ev\":\"state\",\"state\":\"") + state + "\",\"game\":" + JsonString(id) + "}");
 	}
@@ -501,7 +506,7 @@ namespace
 	constexpr size_t KEY_COUNT = std::size(KEYS);
 	constexpr size_t MOUSE_BUTTONS = 3;
 	constexpr std::array<const char*, 8> STICKS = {"LX-", "LX+", "LY-", "LY+", "RX-", "RX+", "RY-", "RY+"};
-	constexpr std::array<const char*, 4> POINT = {"X-", "X+", "Y-", "Y+"};
+	constexpr std::array<const char*, 4> SIDES_OF_POINT = {"X-", "X+", "Y-", "Y+"};
 
 	struct Remote
 	{
@@ -559,8 +564,8 @@ namespace
 						[p, b] { return (s_in.remote[p].buttons.load(std::memory_order_relaxed) >> b) & 1 ? 1.0 : 0.0; }));
 				for (size_t a = 0; a < STICKS.size(); a++)
 					AddInput(new Reader("Longe" + number + STICKS[a], [p, a] { return RemoteAxis(s_in.remote[p], a); }));
-				for (size_t a = 0; a < POINT.size(); a++)
-					AddInput(new Reader("Ponto" + number + POINT[a], [p, a] {
+				for (size_t a = 0; a < SIDES_OF_POINT.size(); a++)
+					AddInput(new Reader("Ponto" + number + SIDES_OF_POINT[a], [p, a] {
 						const double v = (a < 2 ? s_in.px : s_in.py)[p].load(std::memory_order_relaxed);
 						return std::max(0.0, a % 2 ? v : -v);
 					}));
@@ -574,6 +579,17 @@ namespace
 
 	// controles de verdade ligados, na ordem em que o Dolphin os conhece: o primeiro é o do jogador 1
 	std::vector<std::shared_ptr<ciface::Core::Device>>& s_pads = *new std::vector<std::shared_ptr<ciface::Core::Device>>;
+
+	// o que empurra o lugar para onde o controle do Wii aponta ("Ponto/Up" e os outros três, no arquivo do app)
+	struct Push
+	{
+		std::shared_ptr<ciface::Core::Device> device; // o aparelho não some enquanto o botão dele estiver em uso
+		ciface::Core::Device::Input* input;
+		double strength;
+	};
+	enum Side : size_t { SideLeft, SideRight, SideUp, SideDown, SideCount };
+	using Pushes = std::array<std::array<std::vector<Push>, SideCount>, PLAYERS>;
+	Pushes& s_pushes = *new Pushes;
 
 	// botão do controle no arquivo do app → nome dele no SDL do Dolphin
 	struct PadName
@@ -605,7 +621,7 @@ namespace
 		if (kind == "mouse")
 			return ParseInt(name, 0, MOUSE_BUTTONS - 1) ? quote("Mouse" + std::string(name)) : std::string{};
 		if (kind == "ponto")
-			return std::find(POINT.begin(), POINT.end(), name) != POINT.end() ? quote("Ponto" + number + std::string(name)) : std::string{};
+			return std::find(SIDES_OF_POINT.begin(), SIDES_OF_POINT.end(), name) != SIDES_OF_POINT.end() ? quote("Ponto" + number + std::string(name)) : std::string{};
 		if (kind == "longe")
 		{
 			const bool known = ParseInt(name, 0, 15) || std::find(STICKS.begin(), STICKS.end(), name) != STICKS.end();
@@ -619,6 +635,28 @@ namespace
 				return quote(device + ":" + std::string(it->sdl));
 		}
 		return {};
+	}
+
+	// a mesma fonte, para ler daqui: `aparelho:botão` ou só `botão` (o nosso aparelho)
+	void AddPush(std::vector<Push>& list, const std::string& expression, const std::shared_ptr<ciface::Core::Device>& ours)
+	{
+		if (expression.size() < 3)
+			return;
+		const std::string name = expression.substr(1, expression.size() - 2);
+		const size_t colon = name.rfind(':');
+		Push push{ours, nullptr, name.starts_with("Longe") ? 1.0 : 0.6}; // tecla é tudo ou nada: anda mais devagar que a alavanca
+		if (colon != std::string::npos)
+		{
+			for (const auto& pad : s_pads)
+			{
+				if (pad->GetQualifiedName() == name.substr(0, colon))
+					push = {pad, nullptr, 1.0};
+			}
+		}
+		if (push.device)
+			push.input = push.device->FindInput(colon == std::string::npos ? name : name.substr(colon + 1));
+		if (push.input)
+			list.push_back(std::move(push));
 	}
 
 	template <typename T>
@@ -651,7 +689,9 @@ namespace
 		const ciface::Core::DeviceQualifier ours("AdvanceRetro", 0, "App");
 		if (!g_controller_interface.FindDevice(ours))
 			g_controller_interface.AddDevice(std::make_shared<AppDevice>());
+		const std::shared_ptr<ciface::Core::Device> device_ours = g_controller_interface.FindDevice(ours);
 
+		s_pushes = {};
 		s_pads.clear();
 		for (const auto& device : g_controller_interface.GetAllDevices())
 		{
@@ -669,8 +709,8 @@ namespace
 		std::array<Common::IniFile::Section, PLAYERS> gc, wii;
 		for (size_t i = 0; i < PLAYERS; i++)
 		{
-			gc[i].Set("Device", DEVICE);
-			wii[i].Set("Device", DEVICE);
+			gc[i].Set("Device", std::string(DEVICE));
+			wii[i].Set("Device", std::string(DEVICE));
 		}
 		bool use_gc = true, use_wii = true, mouse_plays = false;
 		int players = 1;
@@ -704,6 +744,13 @@ namespace
 			{
 				if (plain(part[3].substr(1), " .-"))
 					section.Set(part[2], part[3].substr(1));
+				continue;
+			}
+			static constexpr std::array<std::string_view, SideCount> SIDES = {"Ponto/Left", "Ponto/Right", "Ponto/Up", "Ponto/Down"};
+			if (const auto side = std::find(SIDES.begin(), SIDES.end(), part[2]); side != SIDES.end())
+			{
+				for (size_t i = 3; i < part.size(); i++)
+					AddPush(s_pushes[*player - 1][side - SIDES.begin()], SourceExpression(part[i], static_cast<size_t>(*player - 1)), device_ours);
 				continue;
 			}
 			std::string expression;
@@ -824,21 +871,18 @@ namespace
 		s_in.py[0].store(std::clamp((2.0f * y / s_state.bh - 1.0f) * scale.y, -1.5f, 1.5f));
 	}
 
-	// a alavanca direita empurra o ponto, como num mouse de controle: soltou, ele fica onde está
+	// a alavanca (ou as teclas) empurra o ponto, como num mouse de controle: soltou, ele fica onde está
 	void PointWithSticks(float seconds)
 	{
 		for (size_t p = 0; p < PLAYERS; p++)
 		{
-			const auto axis = [p](std::string_view sdl, size_t remote) {
-				double v = s_in.remote[p].on.load(std::memory_order_relaxed) ? RemoteAxis(s_in.remote[p], remote) : 0.0;
-				if (p < s_pads.size())
-				{
-					if (const auto* input = s_pads[p]->FindInput(sdl))
-						v = std::max(v, input->GetState());
-				}
+			const auto pushed = [p](Side side) {
+				double v = 0.0;
+				for (const Push& push : s_pushes[p][side])
+					v = std::max(v, std::clamp(push.input->GetState(), 0.0, 1.0) * push.strength);
 				return v;
 			};
-			const double x = axis("Right X+", 5) - axis("Right X-", 4), y = axis("Right Y-", 6) - axis("Right Y+", 7);
+			const double x = pushed(SideRight) - pushed(SideLeft), y = pushed(SideDown) - pushed(SideUp);
 			const double size = std::sqrt(x * x + y * y);
 			if (size < 0.15)
 				continue;
@@ -1007,6 +1051,23 @@ namespace
 		return File::GetUserPath(D_STATESAVES_IDX) + SConfig::GetInstance().GetGameID() + number;
 	}
 
+	// o começo do arquivo confere? Um arquivo estragado (disco cheio, queda de luz) faria o Dolphin fechar ao tentar ler
+	bool StateLooksGood(const std::string& file)
+	{
+		struct
+		{
+			State::StateHeaderLegacy legacy;
+			State::StateHeaderVersion version;
+		} header;
+		File::IOFile f(file, "rb");
+		if (!f.IsOpen() || !f.ReadBytes(&header, sizeof(header)))
+			return false;
+		constexpr u32 COOKIE = 0xBAADBABE; // o do Dolphin, somado à versão do estado
+		const std::string id = SConfig::GetInstance().GetGameID();
+		return header.legacy.lzo_size == 0 && header.version.version_cookie >= COOKIE && header.version.version_cookie < COOKIE + 1000 &&
+			header.version.version_string_length < 256 && std::string_view(header.legacy.game_id, 6).starts_with(std::string_view(id).substr(0, 6));
+	}
+
 	void PauseNow()
 	{
 		s_state.pausing = false;
@@ -1034,7 +1095,7 @@ namespace
 		}
 		g_frame_dumper->SaveScreenshot(PauseImage());
 		s_state.pausing = true;
-		s_state.pause_deadline = Clock::now() + std::chrono::milliseconds(150);
+		s_state.pause_deadline = Clock::now() + std::chrono::milliseconds(250);
 	}
 
 	void Resume()
@@ -1092,6 +1153,7 @@ namespace
 			AudioCommon::UpdateSoundStream(Core::System::GetInstance());
 		}},
 		{"aspect", 0, 2, [](int v) {
+			s_state.aspect = v;
 			static constexpr AspectMode MODES[] = {AspectMode::Auto, AspectMode::ForceWide, AspectMode::Stretch};
 			Config::SetCurrent(Config::GFX_ASPECT_RATIO, MODES[v]);
 			// 16:9 de verdade no GameCube: mostra mais cenário em vez de só esticar. O Wii já sabe fazer 16:9 sozinho
@@ -1281,6 +1343,10 @@ namespace
 			else if (!File::Exists(StateFile(*slot)))
 			{
 				SendError(cmd, "não há estado salvo neste espaço");
+			}
+			else if (!StateLooksGood(StateFile(*slot)))
+			{
+				SendError(cmd, "este estado salvo está estragado");
 			}
 			else
 			{
@@ -1516,6 +1582,7 @@ void AdvanceRetro::Configure()
 {
 	if (!IsActive())
 		return;
+	UICommon::CreateDirectories(); // estados salvos, capturas...: sem a janela do Dolphin, ninguém cria estas pastas
 	Common::RegisterMsgAlertHandler(OnAlert);
 	Config::SetCurrent(Config::MAIN_OSD_MESSAGES, false); // avisos em inglês por cima do jogo
 	Config::SetCurrent(Config::MAIN_FULLSCREEN, false);
@@ -1564,6 +1631,8 @@ bool AdvanceRetro::Tick()
 	if (s_state.drawn.load() && !s_state.running_sent)
 	{
 		s_state.running_sent = true;
+		if (s_state.aspect == 1)
+			std::find_if(std::begin(SETTINGS), std::end(SETTINGS), [](const Setting& s) { return s.key == "aspect"; })->apply(1); // só agora se sabe se é Wii
 		s_state.controls_dirty = true; // o Dolphin lê a configuração dele ao começar o jogo; a do app vale por cima
 		Send("{\"ev\":\"progress\",\"text\":\"\",\"done\":0,\"total\":0}");
 		SendState("running");

@@ -26,7 +26,8 @@
 //   gc|wii  JOGADOR  Grupo/Ajuste    =valor
 //   portas  gc|wii|ambos  JOGADORES              (o que está ligado no console e quantos jogadores, no mínimo)
 // Fontes: key:<tecla, com o nome que o app usa: K, Return, Up...>, mouse:0..2, pad:<botão do controle>, longe:<botão de quem joga de
-// longe>, ponto:X- X+ Y- Y+ (para onde o controle do Wii aponta: mouse, ou alavanca direita).
+// longe>, ponto:X- X+ Y- Y+ (para onde o controle do Wii aponta). O mouse leva o ponto direto para o lugar dele; "Ponto/Up",
+// "Ponto/Down", "Ponto/Left" e "Ponto/Right" dizem quais teclas e alavancas o empurram.
 
 #pragma once
 

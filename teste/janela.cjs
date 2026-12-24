@@ -41,7 +41,7 @@ const GC = (a = 'K') => ligacoes('portas\tgc\t1', `gc\t1\tButtons/A\tkey:${a}\tp
   'gc\t1\tMain Stick/Up\tkey:Up\tpad:LY+\tlonge:LY+', 'gc\t1\tMain Stick/Down\tkey:Down\tpad:LY-\tlonge:LY-', 'gc\t1\tMain Stick/Left\tkey:Left\tpad:LX-\tlonge:LX-', 'gc\t1\tMain Stick/Right\tkey:Right\tpad:LX+\tlonge:LX+',
   'gc\t2\tButtons/A\tpad:S\tlonge:0', 'gc\t2\tMain Stick/Up\tpad:LY+\tlonge:LY+', 'gc\t2\tMain Stick/Right\tpad:LX+\tlonge:LX+');
 const WI = (jeito, deitado) => ligacoes('portas\twii\t1', 'wii\t1\tButtons/A\tkey:K\tmouse:0\tpad:S\tlonge:0', 'wii\t1\tButtons/B\tkey:J\tmouse:1\tpad:W\tlonge:1', 'wii\t1\tButtons/1\tkey:1\tlonge:9', 'wii\t1\tButtons/2\tkey:2\tlonge:8', 'wii\t1\tButtons/+\tkey:Return\tlonge:3', 'wii\t1\tButtons/-\tkey:Backspace\tlonge:2', 'wii\t1\tButtons/Home\tkey:H',
-  'wii\t1\tD-Pad/Up\tkey:T\tlonge:4', 'wii\t1\tIR/Up\tponto:Y-', 'wii\t1\tIR/Down\tponto:Y+', 'wii\t1\tIR/Left\tponto:X-', 'wii\t1\tIR/Right\tponto:X+', 'wii\t1\tShake/Y\tkey:Space', `wii\t1\tExtension\t=${jeito}`, `wii\t1\tOptions/Sideways Wiimote\t=${deitado ? 'True' : 'False'}`,
+  'wii\t1\tD-Pad/Up\tkey:T\tlonge:4', 'wii\t1\tIR/Up\tponto:Y-', 'wii\t1\tIR/Down\tponto:Y+', 'wii\t1\tIR/Left\tponto:X-', 'wii\t1\tIR/Right\tponto:X+', 'wii\t1\tPonto/Left\tkey:F\tpad:RX-\tlonge:RX-', 'wii\t1\tPonto/Right\tkey:G\tpad:RX+\tlonge:RX+', 'wii\t1\tShake/Y\tkey:Space', `wii\t1\tExtension\t=${jeito}`, 'wii\t1\tExtension/Attach MotionPlus\t=' + (process.env.SEM_MP ? 'False' : 'True'), `wii\t1\tOptions/Sideways Wiimote\t=${deitado ? 'True' : 'False'}`,
   'wii\t1\tNunchuk/Stick/Up\tkey:Up\tlonge:LY+', 'wii\t1\tNunchuk/Stick/Right\tkey:Right\tlonge:LX+', 'wii\t1\tNunchuk/Buttons/Z\tkey:Z\tlonge:12', 'wii\t1\tClassic/Buttons/A\tkey:K', 'wii\t2\tButtons/A\tlonge:0', 'wii\t2\tExtension\t=Nunchuk');
 
 app.whenReady().then(async () => {
@@ -52,7 +52,7 @@ app.whenReady().then(async () => {
   const w = new BrowserWindow({ x: 0, y: 0, width: 1000, height: 640, frame: false }); await w.loadURL('data:text/html,<body style="background:%23707070;color:white;font:20px sans-serif">Barra do app</body>');
   const s = createSession({ onEvent: e => { evs.push(e); if (e.ev !== 'perf' && e.ev !== 'ack' && e.ev !== 'mem') console.log('   ', JSON.stringify(e)); }, onClose: r => console.log('    canal fechou', r) });
   const parent = w.getNativeWindowHandle().readUInt32LE(0); console.log('janela', parent, s.address);
-  let jogo = path.join(__dirname, 'programas', WII ? 'wiimote.dol' : process.env.PROGRAMA || 'prova-gc.dol');
+  let jogo = path.join(__dirname, 'programas', WII ? 'teste-wii.dol' : 'teste-gamecube.dol');
   if (MODO === 'estragado') { jogo = path.join(SAIDA, 'estragado.iso'); fs.writeFileSync(jogo, crypto.randomBytes(500000)); }
   const p = spawn(DOLPHIN, ['-u', USER, '--ar-ipc', s.address, '--ar-parent', String(parent), '--ar-controles', BOT, '--config=Dolphin.Core.GFXBackend=' + VIDEO, '-e', jogo],
     { cwd: path.dirname(DOLPHIN), env: { ...process.env, AR_IPC_TOKEN: s.token }, windowsHide: true, stdio: process.env.IGNORA ? 'ignore' : ['ignore', fs.openSync(path.join(SAIDA, 'saida.txt'), 'w'), fs.openSync(path.join(SAIDA, 'erros.txt'), 'w')] });
@@ -63,9 +63,9 @@ app.whenReady().then(async () => {
   if (MODO === 'estragado') { ok('arquivo que não é jogo: o motivo chega ao app', await ate(() => evs.find(e => e.ev === 'error' && e.cmd === 'aviso' && /não abriu/.test(e.message)), 60000)); ok('e o programa fecha', await ate(() => saiu !== null, 20000), saiu); return fim(); }
 
   // memória do console: é nela que o programa de teste deixa o que recebeu dos controles
-  const BASE = WII ? Number(process.env.ESTADO || 0x800514e0) : 0x80003200;
+  const BASE = parseInt(require('./programas/estado.json')[WII ? 'wii' : 'gc'], 16);
   const le = async (i, n = 1) => { const a = (BASE + i * 4).toString(16), k = evs.length; raw(`peek ${a} ${n * 4}`); const r = await ate(() => evs.slice(k).find(e => e.ev === 'mem' && e.addr === a), 3000); return r ? r.hex.match(/.{8}/g).map(x => parseInt(x, 16)) : Array(n).fill(0); };
-  const VK = { Escape: 27, F3: 114, F11: 122, k: 75, q: 81, j: 74, Return: 13, Right: 39, Up: 38, z: 90, space: 32, 1: 49 };
+  const VK = { Escape: 27, F3: 114, F11: 122, k: 75, q: 81, j: 74, g: 71, Return: 13, Right: 39, Up: 38, z: 90, space: 32, 1: 49 };
   // tecla do sistema na janela do jogo, como uma pessoa; `durante` roda com ela apertada
   const teclaBaixo = (k, baixo) => WIN ? ps(`Add-Type -Name U -Namespace M -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte v, byte s, uint f, UIntPtr e); [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint c, uint t);'; $s=[byte][M.U]::MapVirtualKey(${VK[k]},0); [M.U]::keybd_event(${VK[k]},$s,${(k === 'Right' || k === 'Up' ? 1 : 0) + (baixo ? 0 : 2)},[UIntPtr]::Zero)`) : execFileSync('xdotool', [baixo ? 'keydown' : 'keyup', k]);
   const segurando = async (k, durante) => { teclaBaixo(k, true); await sleep(400); const r = await durante(); teclaBaixo(k, false); await sleep(300); return r; };
@@ -77,6 +77,7 @@ app.whenReady().then(async () => {
   ok('quadros', await ate(() => evs.find(e => e.ev === 'perf' && e.vps > 1), 60000), JSON.stringify(evs.filter(e => e.ev === 'perf').slice(-1)[0])); await ack('show'); await sleep(2500);
   // 4:3 no meio de 1000x580 (a barra do app em cima): o ponto fica dentro do jogo, longe dos desenhos
   let c = ponto('1-jogo', 480, 606); ok('imagem do jogo na janela', c.startsWith('jogo'), c);
+  ok('código do jogo', evs.some(e => e.ev === 'state' && /^ID-/.test(e.game)), JSON.stringify(evs.filter(e => e.game).slice(-1)));
   ok('o programa de teste roda', (await le(0))[0] === 0x41525445); const q0 = (await le(1))[0]; await sleep(1000); const q1 = (await le(1))[0]; ok('quadros do console andando', q1 > q0, q0 + ' → ' + q1);
 
   if (MODO === 'pausado') { ok('pausa e esconde', (await ack('pause')) === 'ack' && (await ack('hide')) === 'ack'); await sleep(800); ok('sai pausado', (await ack('stop')) === 'ack' && await ate(() => saiu !== null, 20000), saiu); return fim(); }
@@ -84,28 +85,29 @@ app.whenReady().then(async () => {
 
   mouse(500, 300, 1); await sleep(800);
   if (WII) {
-    const e = async (i, j = 0) => (await le(2 + j * 12 + i))[0], sinal = v => v | 0;
+    const e = async (i, j = 0) => (await le(12 + j * 12 + i))[0], sinal = v => v | 0;
     ok('controle do Wii ligado', await ate(async () => (await e(0)) === 1, 15000)); ok('Nunchuk ligado', await ate(async () => (await e(5)) === 1, 8000), await e(5));
     ok('K é o A', (await segurando('k', () => e(1))) & 8); ok('J é o B', (await segurando('j', () => e(1))) & 4); ok('1 é o 1', (await segurando('1', () => e(1))) & 2);
     const a = await segurando('Right', () => e(6)), a0 = await e(6); ok('seta para a direita anda com o Nunchuk', (a >> 8) > (a0 >> 8) + 60, a0.toString(16) + ' → ' + a.toString(16));
     mouse(500, 350); await sleep(700); const m = [await e(2), sinal(await e(3)), sinal(await e(4))]; ok('apontando para o meio', m[0] === 1 && Math.abs(m[1] - 320) < 40 && Math.abs(m[2] - 240) < 70, m.join());
     mouse(700, 250); await sleep(700); const d = [await e(2), sinal(await e(3)), sinal(await e(4))]; ok('o mouse aponta: direita e para cima', d[0] === 1 && d[1] > m[1] + 80 && d[2] < m[2] - 50, d.join()); foto('2-apontando');
     // de longe: a alavanca direita empurra o ponto
-    raw('input 1 0 128 128 0 128'); await sleep(500); raw('input 1 0 128 128 128 128'); await sleep(400); const l = sinal(await e(3)); await sleep(500); const l2 = sinal(await e(3)); ok('alavanca direita empurra o ponto, e ele fica', l < d[1] - 40 && Math.abs(l2 - l) < 6, [d[1], l, l2].join()); raw('input 1 off');
+    raw('input 1 0 128 128 0 128'); await sleep(500); raw('input 1 0 128 128 128 128'); await sleep(400); const l = sinal(await e(3)); await sleep(500); const l2 = sinal(await e(3)); ok('alavanca direita empurra o ponto, e ele fica', l < d[1] - 40 && Math.abs(l2 - l) < 6, [d[1], l, l2].join()); raw('input 1 off'); await segurando('g', () => 0); const l3 = sinal(await e(3)); ok('a tecla também empurra', l3 > l2 + 60, l3);
     raw('input 2 1 128 128 128 128'); ok('o jogador 2 entra, com o A apertado', await ate(async () => (await e(0, 1)) === 1 && ((await e(1, 1)) & 8), 15000)); raw('input 2 off'); ok('e sai', await ate(async () => (await e(0, 1)) === 0, 10000));
     const g = await segurando('space', async () => { let max = 0; for (let i = 0; i < 12; i++) max = Math.max(max, ...[7, 8, 9].map(() => 0), Math.abs(sinal(await e(8)))); return max; }), g0 = Math.abs(sinal(await e(8))); ok('Espaço balança o controle', g > g0 + 60, g0 + ' → ' + g);
     escreve(WI('None', true)); await ack('pads'); ok('controle deitado, sem Nunchuk', await ate(async () => (await e(5)) !== 1, 8000), await e(5)); await sleep(500); ok('deitado: a gravidade muda de lado', Math.abs(sinal(await e(8))) < 30 || Math.abs(sinal(await e(7))) > 60, [7, 8, 9].map(() => '').join() + sinal(await e(7)) + ',' + sinal(await e(8)) + ',' + sinal(await e(9)));
     escreve(WI('Classic')); await ack('pads'); ok('controle clássico', await ate(async () => (await e(5)) === 2, 8000), await e(5)); ok('K é o A do clássico', (await segurando('k', () => e(6))) !== 0);
   } else {
-    const bot = async j => (await le(2 + j * 2))[0]; // 0x[erro][start y x b a][l r z][direcional] eixo x, y
-    ok('controle ligado', !((await bot(0)) >>> 31), (await bot(0)).toString(16));
-    ok('K é o A', (await segurando('k', () => bot(0))) & 0x01000000); ok('J é o B', (await segurando('j', () => bot(0))) & 0x02000000); ok('Enter é o START', (await segurando('Return', () => bot(0))) & 0x10000000); ok('soltou', !((await bot(0)) & 0x1F000000));
-    const d = await segurando('Right', () => bot(0)); ok('seta para a direita', ((d >> 8) & 255) > 200, d.toString(16)); const u = await segurando('Up', () => bot(0)); ok('seta para cima', (u & 255) > 200, u.toString(16));
-    escreve(GC('Q')); ok('troca as teclas na hora', (await ack('pads')) === 'ack'); await sleep(500); ok('K não é mais o A', !((await segurando('k', () => bot(0))) & 0x01000000)); ok('Q agora é o A', (await segurando('q', () => bot(0))) & 0x01000000);
+    const bot = async j => (await le(2 + j))[0], ligado = async j => ((await le(10))[0] >> j) & 1, eixo = v => (v << 24) >> 24, A = 0x1000000, B = 0x2000000, START = 0x10000000; // botões, alavanca X e Y
+    ok('controle ligado', await ate(() => ligado(0), 8000)); const cartao = (await le(62))[0]; ok('memory card pronto', !(cartao >>> 31), cartao.toString(16));
+    ok('K é o A', (await segurando('k', () => bot(0))) & A); ok('J é o B', (await segurando('j', () => bot(0))) & B); ok('Enter é o START', (await segurando('Return', () => bot(0))) & START); ok('soltou', !((await bot(0)) & (A | B | START)));
+    ok('gravou no memory card', await ate(async () => (await le(62))[0] === 1, 8000), (await le(62))[0].toString(16));
+    const d = await segurando('Right', () => bot(0)); ok('seta para a direita', eixo(d >> 8) > 60, eixo(d >> 8)); const u = await segurando('Up', () => bot(0)); ok('seta para cima', eixo(u) > 60, eixo(u));
+    escreve(GC('Q')); ok('troca as teclas na hora', (await ack('pads')) === 'ack'); await sleep(500); ok('K não é mais o A', !((await segurando('k', () => bot(0))) & A)); ok('Q agora é o A', (await segurando('q', () => bot(0))) & A);
     for (const [k, f] of [['Escape', e => e.ev === 'escape'], ['F3', e => e.key === 'F3'], ['F11', e => e.key === 'F11']]) { const n = evs.length; await segurando(k, () => 0); ok('tecla ' + k + ' chega ao app', await ate(() => evs.slice(n).find(f), 3000)); }
     // quem joga de longe
-    raw('input 1 1 255 0 128 128'); await sleep(400); const r = await bot(0); ok('de longe: A e alavanca na diagonal', (r & 0x01000000) && ((r >> 8) & 255) > 180 && (r & 255) > 180, r.toString(16)); raw('input 1 off'); await sleep(300); ok('largou', !((await bot(0)) & 0x01000000));
-    ok('sem o jogador 2', (await bot(1)) >>> 31); raw('input 2 1 128 128 128 128'); ok('o jogador 2 entra, com o A apertado', await ate(async () => { const x = await bot(1); return !(x >>> 31) && (x & 0x01000000); }, 8000), (await bot(1)).toString(16)); raw('input 2 off'); ok('e sai', await ate(async () => (await bot(1)) >>> 31, 8000));
+    raw('input 1 1 255 0 128 128'); await sleep(400); const r = await bot(0); ok('de longe: A e alavanca na diagonal', (r & A) && eixo(r >> 8) > 40 && eixo(r) > 40, [eixo(r >> 8), eixo(r)].join()); raw('input 1 off'); await sleep(300); ok('largou', !((await bot(0)) & A));
+    ok('sem o jogador 2', !(await ligado(1))); raw('input 2 1 128 128 128 128'); ok('o jogador 2 entra, com o A apertado', await ate(async () => (await ligado(1)) && ((await bot(1)) & A), 8000)); raw('input 2 off'); ok('e sai', await ate(async () => !(await ligado(1)), 8000));
     for (const l of ['input 5 0 128 128 128 128', 'input 1 70000 128 128 128 128', 'input 1 0', 'input 2 nada']) { const x = await ack(l); ok('recusa ' + l, x.startsWith('error'), x); }
   }
 
@@ -123,7 +125,7 @@ app.whenReady().then(async () => {
   ok('muda de tamanho', (await ack('bounds 100 100 640 400')) === 'ack'); await sleep(2000); c = ponto('5-tamanho', 410, 476); ok('jogo no lugar novo', c.startsWith('jogo'), c); c = nomeCor(cor(path.join(SAIDA, '5-tamanho.png'), 60, 600)); ok('app em volta', c.startsWith('app'), c); await ack('bounds 0 60 1000 580');
   for (const l of ['set volume 30', 'set volume 100', 'set efb_scale 2', 'set efb_scale 1', 'set vsync 1', 'set vsync 0', 'set show_fps 0', 'set cursor 0', 'set cursor 1', 'ping']) { const r = await ack(l); ok(l, r === 'ack', r); }
   await ack('set aspect 2'); await sleep(1200); c = ponto('6-esticado', 30, 606); ok('esticado: o jogo vai até a borda', c.startsWith('jogo'), c); await ack('set aspect 0'); await sleep(1200); c = ponto('6-normal', 30, 606); ok('normal: faixa preta do lado', c.startsWith('preto') || WII, c);
-  for (const i of [1, 2, 3, 0]) { ok('filtro ' + i, (await ack('set shader ' + i)) === 'ack'); await sleep(1500); c = ponto('7-filtro-' + i, 480, 550); ok('imagem com o filtro ' + i, !c.startsWith('app') && !c.startsWith('preto'), c); }
+  for (const i of [1, 2, 3, 0]) { ok('filtro ' + i, (await ack('set shader ' + i)) === 'ack'); await sleep(1500); c = ponto('7-filtro-' + i, 700, 550); ok('imagem com o filtro ' + i, !c.startsWith('app') && !c.startsWith('preto'), c); }
   const vel = async v => { await ack('set speed ' + v); await sleep(2500); const e = evs.filter(x => x.ev === 'perf').slice(-1)[0]; return e; };
   const meia = await vel(50); ok('metade da velocidade', meia.speed > 40 && meia.speed < 60, JSON.stringify(meia)); const livre = await vel(0); ok('sem limite', livre.speed > 110, JSON.stringify(livre)); const norma = await vel(100); ok('volta ao normal', norma.speed > 85 && norma.speed < 115, JSON.stringify(norma));
   for (const l of ['set scale 2', 'set volume 101', 'set nada 1', 'reset', 'xyz', 'bounds a b c d', 'savestate 11', 'peek 00000000 4', 'peek 817ffffc 8']) { const r = await ack(l); ok('recusa ' + l, r.startsWith('error'), r); }
