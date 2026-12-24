@@ -37,7 +37,7 @@ jobs:
           git config --global core.longpaths true
           git clone -q --filter=blob:none https://github.com/dolphin-emu/dolphin dolphin
           cd dolphin && git checkout -q "$(cat ../ar/BASE)" && git log -1 --format='%H %cd'
-          git submodule update -q --init --depth 1 --jobs 8 $(git config -f .gitmodules --get-regexp path | awk '{print $2}' | grep -v 'Externals/Qt\|FFmpeg-bin\|gtest\|libadrenotools')
+          git submodule update -q --init --recursive --depth 1 --jobs 8 $(git config -f .gitmodules --get-regexp path | awk '{print $2}' | grep -v 'Externals/Qt\|FFmpeg-bin\|gtest\|libadrenotools')
           python ../ar/aplicar.py . && git diff --stat
       - uses: hendrikmuhs/ccache-action@v1.2.21
         with: { append-timestamp: false, max-size: 1500M, key: "win-${{ hashFiles('ar/BASE') }}-${{ github.run_id }}", restore-keys: "win-${{ hashFiles('ar/BASE') }}" }

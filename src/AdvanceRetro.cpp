@@ -23,6 +23,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "AudioCommon/AudioCommon.h"
@@ -305,6 +306,8 @@ namespace
 		bool hidden = false;
 		bool hide_cursor = false;
 		bool running_sent = false;
+		bool mouse_plays = false; // o mouse é do jogo (aponta ou aperta botões): dois cliques não são "tela cheia"
+		Clock::time_point last_click{};
 		bool pausing = false; // esperando a imagem do jogo ficar pronta para pausar
 		Clock::time_point pause_deadline{};
 		Clock::time_point last_tick{};
@@ -486,30 +489,14 @@ namespace
 	constexpr const char* DEVICE = "AdvanceRetro/0/App";
 	constexpr int PLAYERS = 4;
 
-	// nome da tecla (o KeyboardEvent.code do app) e código dela no Windows (os 0x1xx são os "estendidos") e no Linux
-	struct Key
-	{
-		const char* name;
-		int windows, linux_;
-	};
-	constexpr Key KEYS[] = {
-		{"Digit1", 0x02, 2}, {"Digit2", 0x03, 3}, {"Digit3", 0x04, 4}, {"Digit4", 0x05, 5}, {"Digit5", 0x06, 6}, {"Digit6", 0x07, 7},
-		{"Digit7", 0x08, 8}, {"Digit8", 0x09, 9}, {"Digit9", 0x0A, 10}, {"Digit0", 0x0B, 11}, {"Minus", 0x0C, 12}, {"Equal", 0x0D, 13},
-		{"Backspace", 0x0E, 14}, {"Tab", 0x0F, 15}, {"KeyQ", 0x10, 16}, {"KeyW", 0x11, 17}, {"KeyE", 0x12, 18}, {"KeyR", 0x13, 19},
-		{"KeyT", 0x14, 20}, {"KeyY", 0x15, 21}, {"KeyU", 0x16, 22}, {"KeyI", 0x17, 23}, {"KeyO", 0x18, 24}, {"KeyP", 0x19, 25},
-		{"BracketLeft", 0x1A, 26}, {"BracketRight", 0x1B, 27}, {"Enter", 0x1C, 28}, {"ControlLeft", 0x1D, 29}, {"KeyA", 0x1E, 30},
-		{"KeyS", 0x1F, 31}, {"KeyD", 0x20, 32}, {"KeyF", 0x21, 33}, {"KeyG", 0x22, 34}, {"KeyH", 0x23, 35}, {"KeyJ", 0x24, 36},
-		{"KeyK", 0x25, 37}, {"KeyL", 0x26, 38}, {"Semicolon", 0x27, 39}, {"Quote", 0x28, 40}, {"Backquote", 0x29, 41},
-		{"ShiftLeft", 0x2A, 42}, {"Backslash", 0x2B, 43}, {"KeyZ", 0x2C, 44}, {"KeyX", 0x2D, 45}, {"KeyC", 0x2E, 46}, {"KeyV", 0x2F, 47},
-		{"KeyB", 0x30, 48}, {"KeyN", 0x31, 49}, {"KeyM", 0x32, 50}, {"Comma", 0x33, 51}, {"Period", 0x34, 52}, {"Slash", 0x35, 53},
-		{"ShiftRight", 0x36, 54}, {"NumpadMultiply", 0x37, 55}, {"AltLeft", 0x38, 56}, {"Space", 0x39, 57}, {"CapsLock", 0x3A, 58},
-		{"Numpad7", 0x47, 71}, {"Numpad8", 0x48, 72}, {"Numpad9", 0x49, 73}, {"NumpadSubtract", 0x4A, 74}, {"Numpad4", 0x4B, 75},
-		{"Numpad5", 0x4C, 76}, {"Numpad6", 0x4D, 77}, {"NumpadAdd", 0x4E, 78}, {"Numpad1", 0x4F, 79}, {"Numpad2", 0x50, 80},
-		{"Numpad3", 0x51, 81}, {"Numpad0", 0x52, 82}, {"NumpadDecimal", 0x53, 83}, {"IntlBackslash", 0x56, 86}, {"IntlRo", 0x73, 89},
-		{"NumpadComma", 0x7E, 121}, {"NumpadEnter", 0x11C, 96}, {"ControlRight", 0x11D, 97}, {"NumpadDivide", 0x135, 98},
-		{"AltRight", 0x138, 100}, {"Home", 0x147, 102}, {"ArrowUp", 0x148, 103}, {"PageUp", 0x149, 104}, {"ArrowLeft", 0x14B, 105},
-		{"ArrowRight", 0x14D, 106}, {"End", 0x14F, 107}, {"ArrowDown", 0x150, 108}, {"PageDown", 0x151, 109}, {"Insert", 0x152, 110},
-		{"Delete", 0x153, 111},
+	// teclas, com os nomes que o app usa em todos os consoles. As de pontuação valem pelo que está escrito nelas (e não pelo
+	// lugar), para o Ç e o ponto e vírgula funcionarem no teclado brasileiro
+	constexpr const char* KEYS[] = {
+		"A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
+		"0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
+		"Numpad0", "Numpad1", "Numpad2", "Numpad3", "Numpad4", "Numpad5", "Numpad6", "Numpad7", "Numpad8", "Numpad9",
+		"Up", "Down", "Left", "Right", "Return", "Backspace", "Space", "Shift", "Control", "Insert", "Delete", "Home", "End", "PageUp",
+		"PageDown", "Comma", "Period", "Slash", "Semicolon", "Apostrophe", "BracketLeft", "BracketRight", "Minus", "Equal", "Backslash", "Ccedilla",
 	};
 	constexpr size_t KEY_COUNT = std::size(KEYS);
 	constexpr size_t MOUSE_BUTTONS = 3;
@@ -561,7 +548,7 @@ namespace
 		AppDevice()
 		{
 			for (size_t i = 0; i < KEY_COUNT; i++)
-				AddInput(new Reader(KEYS[i].name, [i] { return s_in.keys[i].load(std::memory_order_relaxed) ? 1.0 : 0.0; }));
+				AddInput(new Reader(KEYS[i], [i] { return s_in.keys[i].load(std::memory_order_relaxed) ? 1.0 : 0.0; }));
 			for (size_t i = 0; i < MOUSE_BUTTONS; i++)
 				AddInput(new Reader("Mouse" + std::to_string(i), [i] { return s_in.mouse[i].load(std::memory_order_relaxed) ? 1.0 : 0.0; }));
 			for (size_t p = 0; p < PLAYERS; p++)
@@ -601,7 +588,7 @@ namespace
 		{"Motor", "Motor"},
 	};
 
-	// "key:KeyX" → `KeyX`; "pad:S" → `SDL/0/Nome do controle:Button S`. Vazio: a fonte não existe (ou o controle não está ligado)
+	// "key:K" → `K`; "pad:S" → `SDL/0/Nome do controle:Button S`. Vazio: a fonte não existe (ou o controle não está ligado)
 	std::string SourceExpression(std::string_view token, size_t player)
 	{
 		const size_t colon = token.find(':');
@@ -612,7 +599,7 @@ namespace
 		const auto quote = [](const std::string& s) { return "`" + s + "`"; };
 		if (kind == "key")
 		{
-			const bool known = std::any_of(std::begin(KEYS), std::end(KEYS), [&](const Key& k) { return name == k.name; });
+			const bool known = std::any_of(std::begin(KEYS), std::end(KEYS), [&](const char* k) { return name == k; });
 			return known ? quote(std::string(name)) : std::string{};
 		}
 		if (kind == "mouse")
@@ -685,7 +672,7 @@ namespace
 			gc[i].Set("Device", DEVICE);
 			wii[i].Set("Device", DEVICE);
 		}
-		bool use_gc = true, use_wii = true;
+		bool use_gc = true, use_wii = true, mouse_plays = false;
 		int players = 1;
 		std::string line;
 		for (int count = 0; count < 2000 && std::getline(file, line); count++)
@@ -722,6 +709,7 @@ namespace
 			std::string expression;
 			for (size_t i = 3; i < part.size(); i++)
 			{
+				mouse_plays |= part[i].starts_with("mouse:") || part[i].starts_with("ponto:");
 				const std::string source = SourceExpression(part[i], static_cast<size_t>(*player - 1));
 				if (!source.empty())
 					expression += (expression.empty() ? "" : " | ") + source;
@@ -729,6 +717,7 @@ namespace
 			section.Set(part[2], expression);
 		}
 
+		s_state.mouse_plays = mouse_plays;
 		players = std::max(players, static_cast<int>(s_pads.size()));
 		for (int i = 0; i < PLAYERS; i++)
 		{
@@ -764,15 +753,63 @@ namespace
 			button.store(false);
 	}
 
-	void SetKey(int code, bool down)
+	// letra, número ou sinal escrito na tecla → nome dela
+	const char* KeyFromCharacter(unsigned c)
 	{
-		for (size_t i = 0; i < KEY_COUNT; i++)
+		static constexpr std::pair<unsigned, const char*> SIGNS[] = {{',', "Comma"}, {'.', "Period"}, {'/', "Slash"}, {';', "Semicolon"},
+			{'\'', "Apostrophe"}, {'[', "BracketLeft"}, {']', "BracketRight"}, {'-', "Minus"}, {'=', "Equal"}, {'\\', "Backslash"},
+			{0xC7, "Ccedilla"}, {0xE7, "Ccedilla"}};
+		if (c >= 'a' && c <= 'z')
+			c -= 'a' - 'A';
+		if (c >= 'A' && c <= 'Z')
+			return KEYS[c - 'A'];
+		if (c >= '0' && c <= '9')
+			return KEYS[26 + c - '0'];
+		for (const auto& [sign, name] : SIGNS)
 		{
+			if (sign == c)
+				return name;
+		}
+		return nullptr;
+	}
+
+	// tecla do sistema → nome dela (nullptr: não é usada nos jogos)
+	const char* KeyName(unsigned long long code)
+	{
 #ifdef _WIN32
-			if (KEYS[i].windows == code)
+		static constexpr std::pair<int, const char*> SPECIAL[] = {{VK_UP, "Up"}, {VK_DOWN, "Down"}, {VK_LEFT, "Left"}, {VK_RIGHT, "Right"},
+			{VK_RETURN, "Return"}, {VK_BACK, "Backspace"}, {VK_SPACE, "Space"}, {VK_SHIFT, "Shift"}, {VK_CONTROL, "Control"},
+			{VK_INSERT, "Insert"}, {VK_DELETE, "Delete"}, {VK_HOME, "Home"}, {VK_END, "End"}, {VK_PRIOR, "PageUp"}, {VK_NEXT, "PageDown"}};
+		if (code >= VK_NUMPAD0 && code <= VK_NUMPAD9)
+			return KEYS[36 + code - VK_NUMPAD0];
 #else
-			if (KEYS[i].linux_ == code)
+		static constexpr std::pair<int, const char*> SPECIAL[] = {{XK_Up, "Up"}, {XK_Down, "Down"}, {XK_Left, "Left"}, {XK_Right, "Right"},
+			{XK_Return, "Return"}, {XK_BackSpace, "Backspace"}, {XK_space, "Space"}, {XK_Shift_L, "Shift"}, {XK_Shift_R, "Shift"},
+			{XK_Control_L, "Control"}, {XK_Control_R, "Control"}, {XK_Insert, "Insert"}, {XK_Delete, "Delete"}, {XK_Home, "Home"},
+			{XK_End, "End"}, {XK_Page_Up, "PageUp"}, {XK_Page_Down, "PageDown"}};
+		if (code >= XK_KP_0 && code <= XK_KP_9)
+			return KEYS[36 + code - XK_KP_0];
 #endif
+		for (const auto& [special, name] : SPECIAL)
+		{
+			if (static_cast<unsigned long long>(special) == code)
+				return name;
+		}
+#ifdef _WIN32
+		if (code < 0x30 || (code >= 0x60 && code < 0xBA))
+			return nullptr;
+		return KeyFromCharacter(MapVirtualKeyW(static_cast<UINT>(code), MAPVK_VK_TO_CHAR) & 0x7FFF);
+#else
+		return code < 0x100 ? KeyFromCharacter(static_cast<unsigned>(code)) : nullptr;
+#endif
+	}
+
+	void SetKey(unsigned long long code, bool down)
+	{
+		const char* const name = KeyName(code);
+		for (size_t i = 0; name && i < KEY_COUNT; i++)
+		{
+			if (std::strcmp(KEYS[i], name) == 0)
 				s_in.keys[i].store(down);
 		}
 	}
@@ -927,6 +964,22 @@ namespace
 
 	void SendKey(int number) { Send("{\"ev\":\"key\",\"key\":\"F" + std::to_string(number) + "\"}"); }
 	void SendEscape() { Send("{\"ev\":\"escape\"}"); }
+
+	// clicar no jogo devolve o teclado a ele; dois cliques valem a tela cheia do app
+	void Click(bool left)
+	{
+		FocusNative();
+		if (!left || s_state.mouse_plays)
+			return;
+		const auto now = Clock::now();
+		if (now - s_state.last_click < std::chrono::milliseconds(450))
+		{
+			SendKey(11);
+			s_state.last_click = {};
+			return;
+		}
+		s_state.last_click = now;
+	}
 
 	void StopGame()
 	{
@@ -1558,7 +1611,7 @@ bool AdvanceRetro::HandleMessage(void* window, unsigned message, unsigned long l
 			}
 			return true;
 		}
-		SetKey(static_cast<int>((lparam >> 16) & 0x1FF), down);
+		SetKey(wparam, down);
 		return true;
 	}
 	case WM_CHAR:
@@ -1574,7 +1627,7 @@ bool AdvanceRetro::HandleMessage(void* window, unsigned message, unsigned long l
 	case WM_RBUTTONDOWN:
 	case WM_MBUTTONDOWN:
 	{
-		FocusNative(); // clicar no jogo devolve o teclado a ele
+		Click(message == WM_LBUTTONDOWN);
 		SetCapture(hwnd);
 		s_in.mouse[message == WM_LBUTTONDOWN ? 0 : message == WM_RBUTTONDOWN ? 1 : 2].store(true);
 		return true;
@@ -1628,7 +1681,7 @@ bool AdvanceRetro::HandleX11Event(void* pointer)
 				SendKey(static_cast<int>(symbol - XK_F1) + 1);
 			return true;
 		}
-		SetKey(static_cast<int>(event.xkey.keycode) - 8, down);
+		SetKey(symbol, down);
 		return true;
 	}
 	case FocusOut:
@@ -1644,7 +1697,7 @@ bool AdvanceRetro::HandleX11Event(void* pointer)
 	{
 		const unsigned button = event.xbutton.button;
 		if (event.type == ButtonPress)
-			FocusNative();
+			Click(button == 1);
 		if (button >= 1 && button <= 3)
 			s_in.mouse[button == 1 ? 0 : button == 3 ? 1 : 2].store(event.type == ButtonPress);
 		return true;

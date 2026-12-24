@@ -25,7 +25,7 @@
 //   gc|wii  JOGADOR  Grupo/Controle  fonte...    (os nomes de grupo e controle são os da configuração do Dolphin)
 //   gc|wii  JOGADOR  Grupo/Ajuste    =valor
 //   portas  gc|wii|ambos  JOGADORES              (o que está ligado no console e quantos jogadores, no mínimo)
-// Fontes: key:<tecla, com o nome do KeyboardEvent.code>, mouse:0..2, pad:<botão do controle>, longe:<botão de quem joga de
+// Fontes: key:<tecla, com o nome que o app usa: K, Return, Up...>, mouse:0..2, pad:<botão do controle>, longe:<botão de quem joga de
 // longe>, ponto:X- X+ Y- Y+ (para onde o controle do Wii aponta: mouse, ou alavanca direita).
 
 #pragma once
