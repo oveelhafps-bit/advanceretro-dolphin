@@ -1,0 +1,126 @@
+name: Compilar e testar
+
+# Compila o Flycast com o modo integrado, a partir do commit de BASE.
+on:
+  workflow_dispatch:
+    inputs:
+      compilacao:
+        description: Só testar o emulador de uma compilação que já terminou (número da execução)
+        default: ''
+  push:
+    branches: [dreamcast]
+    paths: [BASE, aplicar.py, "src/**", "teste/**", ".github/workflows/compilar.yml"]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: compilar-dc-${{ inputs.compilacao || 'nova' }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  windows:
+    name: Windows
+    if: ${{ !inputs.compilacao }}
+    runs-on: windows-2022
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: ar }
+      - name: Baixar o Flycast e pôr o modo integrado
+        run: |
+          git config --global core.longpaths true
+          git clone -q --filter=blob:none https://github.com/flyinghead/flycast flycast
+          cd flycast && git checkout -q "$(cat ../ar/BASE)" && git log -1 --format='%H %cd'
+          git submodule update -q --init --recursive --depth 1 --jobs 8
+          python ../ar/aplicar.py . && git diff --stat
+      - name: Compilar
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          rem sem as peças de fora: relatório de quedas, Discord, Lua, CD de verdade e o Direct3D 9 (pede um kit antigo). As bibliotecas do Visual C++ vão dentro do programa
+          cmake -S flycast -B b -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_DEFAULT_CMP0091=NEW -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DUSE_BREAKPAD=OFF -DUSE_DISCORD=OFF -DUSE_LUA=OFF -DUSE_LIBCDIO=OFF -DUSE_DX9=OFF -DUSE_OPENMP=OFF
+          if errorlevel 1 exit /b 1
+          cmake --build b --target flycast
+          if errorlevel 1 exit /b 1
+          dir b\*.exe
+          dumpbin /dependents b\flycast.exe
+      - name: Montar o pacote
+        run: |
+          # o emulador leva junto as nossas mudanças e a licença (GPL-2.0)
+          mkdir -p pronto/codigo-advanceretro simbolos
+          cp b/flycast.exe pronto/Flycast-AdvanceRetro.exe && cp flycast/LICENSE pronto/
+          cp -r ar/{BASE,aplicar.py,src,README.md,LICENSE} pronto/codigo-advanceretro/
+          printf '{ "emu": "flycast", "proto": 1, "base": "2.7", "commit": "%s", "codigo": "https://github.com/%s/tree/%s" }\n' "$(cat ar/BASE)" "$GITHUB_REPOSITORY" "$GITHUB_SHA" > pronto/advanceretro-integrado.json
+          cat pronto/advanceretro-integrado.json; ls -la pronto; sha256sum pronto/Flycast-AdvanceRetro.exe
+          cp b/flycast.pdb simbolos/ || true; ls -la simbolos # para saber onde foi, se um dia ele fechar sozinho
+      - uses: actions/upload-artifact@v4
+        with: { name: AdvanceRetro-Dreamcast, path: pronto, if-no-files-found: error }
+      - uses: actions/upload-artifact@v4
+        with: { name: simbolos, path: simbolos, if-no-files-found: warn }
+
+  testar:
+    name: Testar no Windows
+    needs: [windows]
+    if: ${{ !cancelled() && (needs.windows.result == 'success' || inputs.compilacao) }}
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: ar }
+      - name: Windows em português do Brasil
+        shell: pwsh
+        run: |
+          Set-Culture pt-BR
+          Set-WinHomeLocation -GeoId 32
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@v4
+        with: { name: AdvanceRetro-Dreamcast, path: emulador, run-id: "${{ inputs.compilacao || github.run_id }}", github-token: "${{ github.token }}" }
+      - uses: actions/download-artifact@v4
+        with: { name: simbolos, path: simbolos, run-id: "${{ inputs.compilacao || github.run_id }}", github-token: "${{ github.token }}" }
+      - name: Electron e vídeo por software
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          reg add 'HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\Flycast-AdvanceRetro.exe' //v DumpFolder //t REG_EXPAND_SZ //d "$(cygpath -w "$PWD/quedas")" //f
+          reg add 'HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\Flycast-AdvanceRetro.exe' //v DumpType //t REG_DWORD //d 1 //f; mkdir -p quedas
+          mkdir el && (cd el && npm init -y > /dev/null && npm i --no-audit --no-fund electron@44.9.3 && node node_modules/electron/install.js)
+          # a máquina não tem placa de vídeo: Vulkan pelo processador (lavapipe, do Mesa) e o carregador oficial. Só no teste
+          gh release download -R pal1000/mesa-dist-win -p 'mesa3d-*-release-msvc.7z' -D mesa && 7z x -y -omesa mesa/*.7z x64 > /dev/null && ls mesa/x64 | grep -i lvp
+          curl -sSfL -o vk.zip https://sdk.lunarg.com/sdk/download/latest/windows/vulkan-runtime-components.zip && 7z x -y -ovk vk.zip > /dev/null
+          cp "$(find vk -path '*x64*' -name vulkan-1.dll | head -1)" /c/Windows/System32/
+          reg add 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers' //v "$(cygpath -w "$PWD/mesa/x64/lvp_icd.x86_64.json")" //t REG_DWORD //d 0 //f
+      - name: Testar
+        run: |
+          falhou=0
+          roda() { # nome, modo, vídeo
+            echo "== $1"; mkdir -p "saida/$1"
+            FLYCAST="$(cygpath -w "$PWD/emulador/Flycast-AdvanceRetro.exe")" SAIDA="$(cygpath -w "$PWD/saida/$1")" MODO=$2 VIDEO=$3 timeout 420 el/node_modules/electron/dist/electron.exe ar/teste/janela.cjs || falhou=1
+            taskkill //F //IM Flycast-AdvanceRetro.exe > /dev/null 2>&1 || true
+          }
+          roda correndo correndo d3d11
+          roda disco disco d3d11
+          roda pausado pausado d3d11
+          roda reinicia reinicia d3d11
+          CARTAO="$(cygpath -w "$PWD/saida/disco/memory cards/ARTE-00001_vmu_save_A1.bin")" roda antigo antigo d3d11
+          roda queda queda d3d11
+          roda estragado estragado d3d11
+          roda vulkan pausado vulkan
+          IGNORA=1 COM_PLACA=1 roda como-o-app disco d3d11
+          exit $falhou
+      - name: Onde parou, se fechou sozinho
+        if: always()
+        shell: pwsh
+        run: |
+          $cdb = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe'; Test-Path $cdb
+          Get-ChildItem quedas -Filter *.dmp -ErrorAction SilentlyContinue | Select-Object -First 3 | ForEach-Object { "== $($_.Name)"; & $cdb -z $_.FullName -y "$PWD\simbolos" -i "$PWD\emulador" -c '.ecxr; kn 60; ~*kn 25; q' 2>&1 | Select-Object -First 260 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: resultado-do-teste, path: saida }
