@@ -7,6 +7,9 @@ on:
       compilacao:
         description: Só testar o emulador de uma compilação que já terminou (número da execução)
         default: ''
+      rodadas:
+        description: Só estas rodadas de teste, separadas por espaço
+        default: ''
   push:
     branches: [dreamcast]
     paths: [BASE, aplicar.py, "src/**", "teste/**", ".github/workflows/compilar.yml"]
@@ -98,9 +101,11 @@ jobs:
           cp "$(find vk -path '*x64*' -name vulkan-1.dll | head -1)" /c/Windows/System32/
           reg add 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers' //v "$(cygpath -w "$PWD/mesa/x64/lvp_icd.x86_64.json")" //t REG_DWORD //d 0 //f
       - name: Testar
+        env: { RODADAS: "${{ inputs.rodadas }}" }
         run: |
           falhou=0
           roda() { # nome, modo, vídeo
+            [ -z "$RODADAS" ] || [[ " $RODADAS " == *" $1 "* ]] || return 0
             echo "== $1"; mkdir -p "saida/$1"
             FLYCAST="$(cygpath -w "$PWD/emulador/Flycast-AdvanceRetro.exe")" SAIDA="$(cygpath -w "$PWD/saida/$1")" MODO=$2 VIDEO=$3 SIMBOLOS="$(cygpath -w "$PWD/simbolos")" timeout 420 el/node_modules/electron/dist/electron.exe ar/teste/janela.cjs || falhou=1
             taskkill //F //IM Flycast-AdvanceRetro.exe > /dev/null 2>&1 || true

@@ -31,7 +31,7 @@ const foto = n => {
 function cor(arq, x, y) { const i = nativeImage.createFromPath(arq), L = i.getSize().width; if (!L) return [0, 0, 0]; const b = i.toBitmap(), k = (y * L + x) * 4; return [b[k + 2], b[k + 1], b[k]]; }
 // o fundo do programa de teste é azul-escuro; o do "app", cinza
 const nomeCor = ([r, g, b]) => (b > r + 40 && b > g + 20 ? 'jogo' : Math.abs(r - 112) < 6 && Math.abs(g - 112) < 6 && Math.abs(b - 112) < 6 ? 'app' : r + g + b < 30 ? 'preto' : 'outra') + ` (${r},${g},${b})`;
-const evs = []; let ruins = 0; const ok = (n, c, i = '') => { if (!c) ruins++; console.log((c ? 'OK    ' : 'FALHA ') + n + (i !== '' && i !== null && i !== undefined ? ' :: ' + i : '')); return !!c; };
+const evs = []; let ruins = 0; let aoFalhar = () => {}; const ok = (n, c, i = '') => { if (!c && !ruins++) aoFalhar(); console.log((c ? 'OK    ' : 'FALHA ') + n + (i !== '' && i !== null && i !== undefined ? ' :: ' + i : '')); return !!c; };
 const ate = async (f, ms = 8000) => { const t = Date.now(); while (Date.now() - t < ms) { const r = await f(); if (r) return r; await sleep(100); } return null; };
 if (!process.env.COM_PLACA) app.disableHardwareAcceleration();
 process.on('unhandledRejection', e => { console.log('FALHA', e && e.stack || e); app.exit(1); });
@@ -76,7 +76,8 @@ app.whenReady().then(async () => {
 
 
   ok('bounds', (await ack('bounds 0 60 1000 580')) === 'ack'); for (const l of ['set scale 2', 'set aspect 0', 'set texture 1', 'set volume 80']) await ack(l);
-  if (!ok('jogo rodando', await ate(() => evs.find(e => e.ev === 'state' && e.state === 'running'), 60000))) { pilha(); return fim(); }
+  aoFalhar = pilha; // a primeira falha de cada rodada mostra onde o emulador estava
+  if (!ok('jogo rodando', await ate(() => evs.find(e => e.ev === 'state' && e.state === 'running'), 60000))) return fim();
   ok('quadros', await ate(() => evs.find(e => e.ev === 'perf' && e.vps > 1), 60000), JSON.stringify(evs.filter(e => e.ev === 'perf').slice(-1)[0])); await ack('show'); await sleep(1500);
   // 640x480 em 1000x580 (a barra do app em cima): o ponto fica dentro do jogo, longe dos desenhos
   let c = ponto('1-jogo', 234, 543); ok('imagem do jogo na janela', c.startsWith('jogo'), c); c = nomeCor(cor(path.join(SAIDA, '1-jogo.png'), 500, 30)); ok('a barra do app continua à vista', c.startsWith('app'), c);
