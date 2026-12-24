@@ -31,7 +31,7 @@ const foto = n => {
 function cor(arq, x, y) { const i = nativeImage.createFromPath(arq), L = i.getSize().width; if (!L) return [0, 0, 0]; const b = i.toBitmap(), k = (y * L + x) * 4; return [b[k + 2], b[k + 1], b[k]]; }
 // o fundo do programa de teste é azul-escuro; o do "app", cinza
 const nomeCor = ([r, g, b]) => (b > r + 40 && b > g + 20 ? 'jogo' : Math.abs(r - 112) < 6 && Math.abs(g - 112) < 6 && Math.abs(b - 112) < 6 ? 'app' : r + g + b < 30 ? 'preto' : 'outra') + ` (${r},${g},${b})`;
-const evs = []; let ruins = 0; const ok = (n, c, i = '') => { if (!c) ruins++; console.log((c ? 'OK    ' : 'FALHA ') + n + (i !== '' && i !== null && i !== undefined ? ' :: ' + i : '')); };
+const evs = []; let ruins = 0; const ok = (n, c, i = '') => { if (!c) ruins++; console.log((c ? 'OK    ' : 'FALHA ') + n + (i !== '' && i !== null && i !== undefined ? ' :: ' + i : '')); return !!c; };
 const ate = async (f, ms = 8000) => { const t = Date.now(); while (Date.now() - t < ms) { const r = await f(); if (r) return r; await sleep(100); } return null; };
 if (!process.env.COM_PLACA) app.disableHardwareAcceleration();
 process.on('unhandledRejection', e => { console.log('FALHA', e && e.stack || e); app.exit(1); });
@@ -58,6 +58,8 @@ app.whenReady().then(async () => {
   let saiu = null; p.on('exit', (c, g) => { saiu = [c, g].join(); console.log('    saiu', saiu); });
   const raw = l => s.raw(l), ack = async l => { const n = evs.length; raw(l); const c = l.split(' ')[0]; const r = await ate(() => evs.slice(n).find(e => (e.ev === 'ack' || e.ev === 'error') && e.cmd === c)); return r ? r.ev + (r.message ? ':' + r.message : '') : 'nada'; };
   const fim = () => { if (saiu === null) p.kill('SIGKILL'); console.log(ruins + ' falhas'); app.exit(ruins ? 1 : 0); };
+  // ficou preso: mostra onde cada parte do programa está
+  const pilha = () => { if (!WIN || saiu !== null || !process.env.SIMBOLOS) return; try { console.log(execFileSync('C:\\Program Files (x86)\\Windows Kits\\10\\Debuggers\\x64\\cdb.exe', ['-p', String(p.pid), '-y', process.env.SIMBOLOS, '-c', '~*kn 40; qd'], { timeout: 120000 }).toString().slice(0, 30000)); } catch (e) { console.log('sem pilha', String(e).slice(0, 300)); } };
   const h = await Promise.race([s.ready, sleep(60000).then(() => 'tempo')]); ok('hello', h && h.emu === 'flycast' && h.proto === 1 && h.embedded, JSON.stringify(h));
   if (MODO === 'estragado') { ok('arquivo que não é jogo: o motivo chega ao app', await ate(() => evs.find(e => e.ev === 'error' && e.cmd === 'aviso' && /não abriu/.test(e.message)), 60000)); ok('e o programa fecha', await ate(() => saiu !== null, 20000), saiu); return fim(); }
 
@@ -74,7 +76,7 @@ app.whenReady().then(async () => {
 
 
   ok('bounds', (await ack('bounds 0 60 1000 580')) === 'ack'); for (const l of ['set scale 2', 'set aspect 0', 'set texture 1', 'set volume 80']) await ack(l);
-  ok('jogo rodando', await ate(() => evs.find(e => e.ev === 'state' && e.state === 'running'), 60000));
+  if (!ok('jogo rodando', await ate(() => evs.find(e => e.ev === 'state' && e.state === 'running'), 60000))) { pilha(); return fim(); }
   ok('quadros', await ate(() => evs.find(e => e.ev === 'perf' && e.vps > 1), 60000), JSON.stringify(evs.filter(e => e.ev === 'perf').slice(-1)[0])); await ack('show'); await sleep(1500);
   // 640x480 em 1000x580 (a barra do app em cima): o ponto fica dentro do jogo, longe dos desenhos
   let c = ponto('1-jogo', 234, 543); ok('imagem do jogo na janela', c.startsWith('jogo'), c); c = nomeCor(cor(path.join(SAIDA, '1-jogo.png'), 500, 30)); ok('a barra do app continua à vista', c.startsWith('app'), c);

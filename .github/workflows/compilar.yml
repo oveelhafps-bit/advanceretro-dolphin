@@ -102,7 +102,7 @@ jobs:
           falhou=0
           roda() { # nome, modo, vídeo
             echo "== $1"; mkdir -p "saida/$1"
-            FLYCAST="$(cygpath -w "$PWD/emulador/Flycast-AdvanceRetro.exe")" SAIDA="$(cygpath -w "$PWD/saida/$1")" MODO=$2 VIDEO=$3 timeout 420 el/node_modules/electron/dist/electron.exe ar/teste/janela.cjs || falhou=1
+            FLYCAST="$(cygpath -w "$PWD/emulador/Flycast-AdvanceRetro.exe")" SAIDA="$(cygpath -w "$PWD/saida/$1")" MODO=$2 VIDEO=$3 SIMBOLOS="$(cygpath -w "$PWD/simbolos")" timeout 420 el/node_modules/electron/dist/electron.exe ar/teste/janela.cjs || falhou=1
             taskkill //F //IM Flycast-AdvanceRetro.exe > /dev/null 2>&1 || true
           }
           roda correndo correndo d3d11
