@@ -21,6 +21,8 @@ GANCHOS = [
     (NULLDC, '\t\tERROR_LOG(BOOT, "flycast_init failed: %s", e.what());\n', '\t\tERROR_LOG(BOOT, "flycast_init failed: %s", e.what());\n\t\tAdvanceRetro::GraphicsFailed(e.what());\n'),
     (NULLDC, '\tNOTICE_LOG(SAVESTATE, "Saved state to %s size %d"', '\tAdvanceRetro::StateDone();\n\tNOTICE_LOG(SAVESTATE, "Saved state to %s size %d"'),
     (NULLDC, '\t    NOTICE_LOG(SAVESTATE, "Loaded state ver %d', '\t\tAdvanceRetro::StateDone();\n\t    NOTICE_LOG(SAVESTATE, "Loaded state ver %d'),
+    # o pedido de redesenhar só vem com a fila vazia: seguir depois dele, para a janela nunca prender o emulador
+    (WIN, '\t\tDispatchMessage(&msg);\n\t}\n#endif\n}\n', '\t\tDispatchMessage(&msg);\n\t\tif (msg.message == WM_PAINT)\n\t\t\tbreak;\n\t}\n#endif\n}\n'),
     # nada do que muda aqui fica na configuração do Flycast
     (CFG, '#include "stdclass.h"\n', '#include "stdclass.h"\n' + INC),
     (CFG, 'static void saveFile()\n{\n', 'static void saveFile()\n{\n\tif (AdvanceRetro::IsActive())\n\t\treturn;\n'),

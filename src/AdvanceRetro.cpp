@@ -825,6 +825,8 @@ namespace
 	WNDPROC s_sdl_proc = nullptr;
 	HWND NativeWindow() { return s_hwnd; }
 
+	bool s_painting = false;
+
 	// a janela é do SDL, mas quem atende o teclado e o mouse somos nós: dentro de outra janela, o SDL não percebe o foco
 	LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 	{
@@ -878,8 +880,20 @@ namespace
 					break;
 				SetCursor(s_state.hide_cursor ? nullptr : LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)));
 				return TRUE;
+			// dentro de outra janela, só o ValidateRect do SDL não basta: o Windows pede para redesenhar sem parar
+			case WM_PAINT:
+			{
+				PAINTSTRUCT paint;
+				s_painting = true; // sem apagar o fundo: a imagem é a que a placa de vídeo desenhou
+				BeginPaint(hwnd, &paint);
+				EndPaint(hwnd, &paint);
+				s_painting = false;
+				return 0;
+			}
 			case WM_ERASEBKGND:
 			{
+				if (s_painting)
+					return 1;
 				RECT area;
 				GetClientRect(hwnd, &area);
 				FillRect(reinterpret_cast<HDC>(wparam), &area, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
