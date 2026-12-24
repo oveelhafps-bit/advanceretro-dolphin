@@ -54,6 +54,10 @@ bool Tick();
 // O jogo não abriu: avisa o app
 void BootFailed();
 
+// O programa terminou e já guardou tudo. No modo integrado despede-se do app e sai na hora: no Windows, a biblioteca de som
+// (cubeb) às vezes cai durante a limpeza final do programa
+void End(int code);
+
 // Mensagem da janela do jogo, na thread principal. Devolvem true se o modo integrado tratou
 #ifdef _WIN32
 bool HandleMessage(void* hwnd, unsigned message, unsigned long long wparam, long long lparam, long long* result);

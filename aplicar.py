@@ -20,6 +20,7 @@ GANCHOS = [
     (MAIN, 'int main(const int argc, char* argv[])\n{\n', 'int main(int argc, char* argv[])\n{\n  AdvanceRetro::Start(argc, argv);\n\n'),
     (MAIN, '  UICommon::Init();\n  UICommon::InitControllers(wsi);\n', '  UICommon::Init();\n  AdvanceRetro::Configure();\n  UICommon::InitControllers(wsi);\n'),
     (MAIN, '    fprintf(stderr, "Could not boot the specified file\\n");\n', '    fprintf(stderr, "Could not boot the specified file\\n");\n    AdvanceRetro::BootFailed();\n'),
+    (MAIN, '  return main(argc, argv.data());\n', '  const int code = main(argc, argv.data());\n  AdvanceRetro::End(code);\n  return code;\n'),
     # controles: quando o Dolphin vai ler a configuração dele, a do app entra no lugar
     (INP + '.h', '  bool LoadConfig();\n', '  bool LoadConfig();\n  static inline bool (*s_load_instead)(InputConfig& config) = nullptr; // AdvanceRetro\n'),
     (INP + '.cpp', 'bool InputConfig::LoadConfig()\n{\n', 'bool InputConfig::LoadConfig()\n{\n  if (s_load_instead && s_load_instead(*this))\n    return true;\n\n'),

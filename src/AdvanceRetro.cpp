@@ -1675,6 +1675,15 @@ void AdvanceRetro::BootFailed()
 	Finish();
 }
 
+void AdvanceRetro::End(int code)
+{
+	if (!IsActive())
+		return;
+	Finish();
+	std::fflush(nullptr);
+	std::_Exit(code);
+}
+
 #ifdef _WIN32
 bool AdvanceRetro::HandleMessage(void* window, unsigned message, unsigned long long wparam, long long lparam, long long* result)
 {
