@@ -8,6 +8,8 @@
 
 A base é o commit do PPSSPP em `BASE` (versão 1.20.4).
 
+Este código fica na parte (*branch*) `psp` do repositório do GameCube e Wii próprio, sem relação com o Dolphin: a parte `principal` é a de lá.
+
 ## Arquivos
 
 | Arquivo | O que é |

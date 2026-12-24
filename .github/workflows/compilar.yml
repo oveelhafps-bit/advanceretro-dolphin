@@ -8,7 +8,7 @@ on:
         description: Só testar o emulador de uma compilação que já terminou (número da execução)
         default: ''
   push:
-    branches: [principal]
+    branches: [psp]
     paths: [BASE, aplicar.py, "src/**", "teste/**", ".github/workflows/compilar.yml"]
 
 permissions:
