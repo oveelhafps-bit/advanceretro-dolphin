@@ -10,6 +10,7 @@ import sys
 AQUI = os.path.dirname(os.path.abspath(__file__))
 XEMU, MESON, SET, INPUT = 'ui/xemu.c', 'ui/meson.build', 'ui/xemu-settings.cc', 'ui/xemu-input.c'
 HUD, AVISOS, RC = 'ui/xui/main.cc', 'ui/xui/notifications.cc', 'version.rc'
+PGRAPH = 'hw/xbox/nv2a/pgraph/pgraph.c'
 INC = '#include "advanceretro.h"\n'
 
 # arquivo, trecho original, trecho novo
@@ -38,6 +39,9 @@ GANCHOS = [
     # a memória de ajustes do console: trocar para tela larga com o jogo aberto
     ('hw/xbox/smbus_storage.c', '#include "smbus.h"\n', '#include "smbus.h"\n#include "ui/advanceretro.h"\n'),
     ('hw/xbox/smbus_storage.c', '        close(fd);\n    } else {\n', '        close(fd);\n        ar_console_eeprom(s->data, s->size);\n    } else {\n'),
+    # trocar entre OpenGL e Vulkan enquanto outra parte mexe na resolução: cada uma esperava a outra para sempre
+    (PGRAPH, '    if (pg->renderer_switch_phase == PGRAPH_RENDERER_SWITCH_PHASE_CPU_WAITING) {\n        qemu_mutex_lock(&d->pgraph.renderer_lock);\n',
+     '    if (pg->renderer_switch_phase == PGRAPH_RENDERER_SWITCH_PHASE_CPU_WAITING &&\n        qemu_mutex_trylock(&d->pgraph.renderer_lock)) {\n        // in use: let it finish, and try again\n        qemu_mutex_unlock(&d->pfifo.lock);\n        g_usleep(200);\n        qemu_mutex_lock(&d->pfifo.lock);\n        d->pfifo.fifo_kick = true;\n    } else if (pg->renderer_switch_phase == PGRAPH_RENDERER_SWITCH_PHASE_CPU_WAITING) {\n'),
     # as telas do xemu não aparecem: só a imagem do jogo
     (HUD, '#include "compat.hh"\n', '#include "compat.hh"\n#include "../advanceretro.h"\n'),
     (HUD, 'void xemu_hud_update(void)\n{\n', 'void xemu_hud_update(void)\n{\n    if (ar_active()) {\n        int aw, ah;\n        SDL_GetWindowSizeInPixels(xemu_get_window(), &aw, &ah);\n        RenderFramebuffer(g_tex, aw, ah, g_flip_req);\n        ar_tick(g_tex, g_flip_req);\n        return;\n    }\n\n'),

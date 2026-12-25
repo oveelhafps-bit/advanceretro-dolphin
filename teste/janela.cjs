@@ -31,7 +31,7 @@ const foto = n => {
 function cor(arq, x, y) { const i = nativeImage.createFromPath(arq), L = i.getSize().width; if (!L) return [0, 0, 0]; const b = i.toBitmap(), k = (y * L + x) * 4; return [b[k + 2], b[k + 1], b[k]]; }
 // o fundo do programa de teste é azul-escuro; o do "app", cinza
 const nomeCor = ([r, g, b]) => (b > r + 40 && b > g + 20 ? 'jogo' : Math.abs(r - 112) < 6 && Math.abs(g - 112) < 6 && Math.abs(b - 112) < 6 ? 'app' : r + g + b < 30 ? 'preto' : 'outra') + ` (${r},${g},${b})`;
-const evs = []; let ruins = 0; let aoFalhar = () => {}; const ok = (n, c, i = '') => { if (!c && !ruins++) aoFalhar(); console.log((c ? 'OK    ' : 'FALHA ') + n + (i !== '' && i !== null && i !== undefined ? ' :: ' + i : '')); return !!c; };
+const evs = []; let ruins = 0; const ok = (n, c, i = '') => { if (!c) ruins++; console.log((c ? 'OK    ' : 'FALHA ') + n + (i !== '' && i !== null && i !== undefined ? ' :: ' + i : '')); return !!c; };
 const ate = async (f, ms = 8000) => { const t = Date.now(); while (Date.now() - t < ms) { const r = await f(); if (r) return r; await sleep(100); } return null; };
 if (!process.env.COM_PLACA) app.disableHardwareAcceleration();
 process.on('unhandledRejection', e => { console.log('FALHA', e && e.stack || e); app.exit(1); });
@@ -55,10 +55,10 @@ app.whenReady().then(async () => {
   const abre = () => spawn(XEMU, ['--ar-ipc', s.address, '--ar-parent', String(parent), '--ar-controles', BOT, '--ar-dados', DADOS, '--ar-hd', DISCO, '--ar-mcpx', path.join(PROG, 'teste-xbox-mcpx.bin'), '--ar-bios', path.join(PROG, 'teste-xbox.bin'), '--ar-jogo', '41520001', '-dvd_path', jogo],
     { cwd: DADOS, env: { ...process.env, XDG_DATA_HOME: CASA, APPDATA: CASA, AR_IPC_TOKEN: s.token }, windowsHide: true, stdio: process.env.IGNORA ? 'ignore' : ['ignore', fs.openSync(path.join(SAIDA, 'saida.txt'), 'w'), fs.openSync(path.join(SAIDA, 'erros.txt'), 'w')] }); let p = abre();
   let saiu = null; p.on('exit', (c, g) => { saiu = [c, g].join(); console.log('    saiu', saiu); });
-  const raw = l => s.raw(l), ack = async l => { const n = evs.length; raw(l); const c = l.split(' ')[0]; const r = await ate(() => evs.slice(n).find(e => (e.ev === 'ack' || e.ev === 'error') && e.cmd === c)); return r ? r.ev + (r.message ? ':' + r.message : '') : 'nada'; };
+  let preso = false; const raw = l => s.raw(l), ack = async l => { const n = evs.length; raw(l); const c = l.split(' ')[0]; const r = await ate(() => evs.slice(n).find(e => (e.ev === 'ack' || e.ev === 'error') && e.cmd === c)); if (!r && !preso) { preso = true; pilha(); } return r ? r.ev + (r.message ? ':' + r.message : '') : 'nada'; };
   const fim = () => { if (saiu === null) p.kill('SIGKILL'); console.log(ruins + ' falhas'); app.exit(ruins ? 1 : 0); };
   // ficou preso: mostra onde cada parte do programa está
-  const pilha = () => { if (!WIN || saiu !== null || !process.env.SIMBOLOS) return; try { console.log(execFileSync('C:\\Program Files (x86)\\Windows Kits\\10\\Debuggers\\x64\\cdb.exe', ['-p', String(p.pid), '-y', process.env.SIMBOLOS, '-c', 'lm m xemu*; ~*kn 40; qd'], { timeout: 120000 }).toString().slice(0, 30000)); } catch (e) { console.log('sem pilha', String(e).slice(0, 300)); } };
+  const pilha = () => { if (!WIN || saiu !== null || !process.env.SIMBOLOS) return; try { console.log(execFileSync('C:\\Program Files (x86)\\Windows Kits\\10\\Debuggers\\x64\\cdb.exe', ['-pv', '-p', String(p.pid), '-y', process.env.SIMBOLOS, '-c', 'lm m xemu*; ~*kn 40; qd'], { timeout: 120000 }).toString().slice(0, 30000)); } catch (e) { console.log('sem pilha', String(e).slice(0, 300)); } };
   const h = await Promise.race([s.ready, sleep(60000).then(() => 'tempo')]); ok('hello', h && h.emu === 'xemu' && h.proto === 1 && h.embedded, JSON.stringify(h));
   if (MODO === 'estragado') { ok('arquivo que não é jogo: o motivo chega ao app', await ate(() => evs.find(e => e.ev === 'error' && e.cmd === 'aviso' && /não abriu/.test(e.message)), 60000)); ok('e o programa fecha', await ate(() => saiu !== null, 20000), saiu); return fim(); }
 
@@ -76,7 +76,6 @@ app.whenReady().then(async () => {
 
 
   ok('bounds', (await ack('bounds 0 60 1000 580')) === 'ack'); for (const l of ['set renderer ' + VIDEO, 'set scale 1', 'set aspect 0', 'set filter 0', 'set volume 80']) await ack(l);
-  aoFalhar = pilha; // a primeira falha de cada rodada mostra onde o emulador estava
   if (!ok('jogo rodando', await ate(() => evs.find(e => e.ev === 'state' && e.state === 'running'), 60000))) return fim();
   ok('quadros', await ate(() => evs.find(e => e.ev === 'perf' && e.vps > 1), 60000), JSON.stringify(evs.filter(e => e.ev === 'perf').slice(-1)[0])); await ack('show'); await sleep(1500);
   // 640x480 em 1000x580 (a barra do app em cima): o ponto fica dentro do jogo, longe dos desenhos
@@ -117,7 +116,7 @@ app.whenReady().then(async () => {
   for (let i = 0; i < 3; i++) { const n = evs.length; ok('pausa ' + (i + 1), (await ack('pause')) === 'ack' && await ate(() => evs.slice(n).find(e => e.state === 'paused'))); const a = (await le(1))[0]; await sleep(500); ok('parou mesmo', (await le(1))[0] === a); const m = evs.length; ok('continua ' + (i + 1), (await ack('resume')) === 'ack' && await ate(() => evs.slice(m).find(e => e.state === 'running'))); await sleep(300); }
   await ack('pause'); await sleep(700); c = ponto('2-pausado', 234, 543); ok('pausado: a imagem do jogo fica, sem escurecer', c.startsWith('jogo') && cor(path.join(SAIDA, '2-pausado.png'), 234, 543)[2] > 90, c);
   ok('esconde', (await ack('hide')) === 'ack'); await sleep(900); c = ponto('3-escondido', 234, 543); ok('escondido: aparece o app', c.startsWith('app'), c);
-  const antes = (await le(1))[0]; let n = evs.length; ok('salva o estado, pausado', (await ack('savestate 3')) === 'ack' && await ate(() => evs.slice(n).find(e => e.ev === 'saved' && e.slot === 3), 15000)); ok('salvar não faz o jogo andar', (await le(1))[0] === antes);
+  const antes = (await le(1))[0]; let n = evs.length; ok('salva o estado, pausado', (await ack('savestate 3')) === 'ack' && await ate(() => evs.slice(n).find(e => e.ev === 'saved' && e.slot === 3), 15000)); { const d = (await le(1))[0]; ok('salvar não faz o jogo andar', d === antes, antes + ' → ' + d); }
   const est = n => path.join(DISCO + '.estados', n + '.png'); { const i = nativeImage.createFromPath(est(3)), t = i.getSize(), b = i.toBitmap(), k = (Math.floor(t.height * 0.8) * t.width + 60) * 4; ok('a miniatura tem a imagem do jogo', t.width >= 300 && b[k] > 80 && b[k] > b[k + 2] + 40, JSON.stringify(t)); }
   ok('volta', (await ack('show')) === 'ack' && (await ack('resume')) === 'ack'); await sleep(2000); c = ponto('4-volta', 234, 543); ok('o jogo voltou', c.startsWith('jogo'), c);
   const depois = (await le(1))[0]; n = evs.length; await ack('pause'); await ate(() => evs.slice(n).find(e => e.state === 'paused')); n = evs.length; ok('abre o estado, pausado', (await ack('loadstate 3')) === 'ack' && await ate(() => evs.slice(n).find(e => e.ev === 'loaded'), 15000)); await sleep(400); const voltou = (await le(1))[0]; ok('o jogo voltou no tempo', depois > antes && voltou >= antes && voltou - antes < 5, [antes, depois, voltou].join()); await sleep(400); ok('e continua pausado', (await le(1))[0] === voltou); await ack('resume');
