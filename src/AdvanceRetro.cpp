@@ -1756,6 +1756,20 @@ void SwapScreens() {
     Send(std::string("{\"ev\":\"screen\",\"swap\":") + (swap ? "1}" : "0}"));
 }
 
+// onde a tela de toque está na janela, de 0 a 10000: quem joga pelo celular toca nela. w 0: não está à vista
+void SendTouchArea() {
+    static std::array<unsigned, 4> last{1, 0, 0, 0};
+    const auto& layout = s_game_window->GetFramebufferLayout();
+    std::array<unsigned, 4> now{};
+    if (layout.bottom_screen_enabled && layout.width && layout.height) {
+        const auto& r = layout.bottom_screen;
+        now = {r.left * 10000 / layout.width, r.top * 10000 / layout.height, r.GetWidth() * 10000 / layout.width, r.GetHeight() * 10000 / layout.height};
+    }
+    if (std::exchange(last, now) != now) {
+        Send("{\"ev\":\"touch\",\"x\":" + std::to_string(now[0]) + ",\"y\":" + std::to_string(now[1]) + ",\"w\":" + std::to_string(now[2]) + ",\"h\":" + std::to_string(now[3]) + "}");
+    }
+}
+
 struct Setting {
     std::string_view key;
     int min, max;
@@ -2395,6 +2409,9 @@ int Main(const std::vector<std::string>& args) {
             Send("{\"ev\":\"progress\",\"text\":\"\",\"done\":0,\"total\":0}");
             SendState("running");
             ShowIfReady();
+        }
+        if (s_state.running_sent && !s_state.stopping) {
+            SendTouchArea();
         }
         const auto now = Clock::now();
         if (s_state.running_sent && now - s_state.perf_at >= std::chrono::seconds(1)) {

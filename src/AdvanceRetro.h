@@ -28,7 +28,7 @@
 //                   | peek ENDEREÇO TAMANHO | input 1 BOTOES LX LY RX RY (quem joga de longe) | input 1 off
 //                   | touch X Y (0..1000, na tela de baixo) | touch off | text BOTAO HEX (resposta do teclado; HEX: o texto em UTF-8)
 //   emulador → app: JSON por linha: hello, state (com o código do jogo), perf, progress (preparando), screen (a pessoa trocou as telas),
-//                   keyboard (o jogo pede um texto), saved, loaded, escape, key (F1 a F12), mem, ack, error, bye
+//                   touch (onde a tela de toque está na janela, de 0 a 10000), keyboard (o jogo pede um texto), saved, loaded, escape, key (F1 a F12), mem, ack, error, bye
 //
 // Arquivo de controles: uma ligação por linha, com TAB entre as partes:
 //   n3ds  1  Controle  fonte...
