@@ -338,6 +338,7 @@ namespace
 		bool hide_cursor = false;
 		bool running_sent = false;
 		bool touching = false; // o clique que está apertado é um toque na tela do GamePad
+		bool far_touch = false; // o toque é de quem joga pelo celular
 		int players = 1; // controles ligados no console
 		Clock::time_point last_click{};
 		std::map<std::string, int, std::less<>> settings;
@@ -967,7 +968,11 @@ namespace
 	}
 
 	void Press(CafeSystem::MouseButton button, bool down, int x, int y);
-	void Move(int x, int y) { CafeSystem::NotifyMouseMove(false, x, y); }
+	void Move(int x, int y)
+	{
+		if (!s_state.far_touch) // o dedo de quem joga pelo celular está na tela: o mouse não o arrasta
+			CafeSystem::NotifyMouseMove(false, x, y);
+	}
 
 #ifdef _WIN32
 	HWND s_hwnd = nullptr;
@@ -1253,6 +1258,44 @@ namespace
 		if (button == CafeSystem::MouseButton::Left && !std::exchange(s_state.touching, down))
 			return;
 		CafeSystem::NotifyMouseButton(false, button, down, x, y);
+	}
+
+	// a imagem do GamePad na janela. Largura 0: não está à vista
+	void PadImage(sint32& x, sint32& y, sint32& w, sint32& h)
+	{
+		x = y = w = h = 0;
+		if (s_state.layout.load() != TvOnly)
+			LatteRenderTarget_getScreenImageArea(&x, &y, &w, &h, nullptr, nullptr, false);
+	}
+
+	// toque de quem joga pelo celular: x e y de 0 a 1000 dentro da tela do GamePad
+	void FarTouch(bool down, int px, int py)
+	{
+		sint32 x, y, w, h;
+		PadImage(x, y, w, h);
+		down = down && w > 0 && h > 0 && !s_state.paused.load();
+		if (!down && !s_state.far_touch)
+			return;
+		const sint32 mx = x + w * px / 1000, my = y + h * py / 1000;
+		if (down && s_state.far_touch)
+			CafeSystem::NotifyMouseMove(false, mx, my);
+		else
+			CafeSystem::NotifyMouseButton(false, CafeSystem::MouseButton::Left, down, mx, my);
+		s_state.far_touch = down;
+	}
+
+	// onde a tela do GamePad está na janela, de 0 a 10000: quem joga pelo celular toca nela. w 0: não está à vista
+	void SendTouchArea()
+	{
+		static std::array<sint32, 4> last{-1, 0, 0, 0};
+		const sint32 width = s_info.phys_width, height = s_info.phys_height;
+		std::array<sint32, 4> now{};
+		sint32 x, y, w, h;
+		PadImage(x, y, w, h);
+		if (w > 0 && h > 0 && width > 0 && height > 0)
+			now = {x * 10000 / width, y * 10000 / height, w * 10000 / width, h * 10000 / height};
+		if (std::exchange(last, now) != now)
+			Send("{\"ev\":\"touch\",\"x\":" + std::to_string(now[0]) + ",\"y\":" + std::to_string(now[1]) + ",\"w\":" + std::to_string(now[2]) + ",\"h\":" + std::to_string(now[3]) + "}");
 	}
 
 	// ---------------------------------------------------------------------------------------------------------------
@@ -1785,6 +1828,17 @@ namespace
 				PlugControllers();
 			ApplyInputs();
 		}
+		else if ((n == 3 || (n == 2 && w[1] == "off")) && cmd == "touch")
+		{
+			// sem "ack", como os botões
+			const auto x = n == 3 ? ParseInt(w[1], 0, 1000) : std::optional<int>(0), y = n == 3 ? ParseInt(w[2], 0, 1000) : std::optional<int>(0);
+			if (!x || !y)
+			{
+				SendError(cmd, "toque inválido");
+				return;
+			}
+			FarTouch(n == 3, *x, *y);
+		}
 		else if (n == 1 && cmd == "screenshot")
 		{
 			if (!playing || !g_renderer)
@@ -2132,6 +2186,8 @@ namespace
 		DrainCommands();
 		if (s_state.stopping.load())
 			return;
+		if (s_state.running_sent)
+			SendTouchArea();
 		if (s_state.game_over.load())
 		{
 			Send("{\"ev\":\"progress\",\"text\":\"\",\"done\":0,\"total\":0}");

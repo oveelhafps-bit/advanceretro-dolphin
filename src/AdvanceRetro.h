@@ -20,9 +20,10 @@
 //                   esticado) | set filter 0..3 (linear, bicúbico, hermite, pontos) | set vsync 0|1 | set controls 0..3 (o que cada
 //                   jogador segura: veja abaixo) | set cursor 0|1 | pads (lê de novo o arquivo de controles) | peek ENDEREÇO TAMANHO
 //                   | input JOGADOR BOTOES LX LY RX RY (quem joga de longe: 16 botões num número, alavancas 0..255 com o centro em
-//                   128; sem resposta) | input JOGADOR off (saiu)
+//                   128; sem resposta) | input JOGADOR off (saiu) | touch X Y (toque na tela do GamePad, de 0 a 1000; sem
+//                   resposta) | touch off
 //   emulador → app: JSON por linha: hello, state (com o código do jogo), perf, progress (abrindo o jogo), screen (a pessoa trocou de
-//                   tela pelo controle), escape, key (F1 a F12), mem, ack, error, bye
+//                   tela pelo controle), touch (onde a tela do GamePad está na janela, de 0 a 10000; largura 0: fora de vista), escape, key (F1 a F12), mem, ack, error, bye
 // O Wii U não tem estados salvos: o Cemu não sabe guardar o console no meio do jogo.
 //
 // Arquivo de controles: uma ligação por linha, com TAB entre as partes:
