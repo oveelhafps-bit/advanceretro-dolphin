@@ -34,6 +34,7 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include <shellapi.h>
 #else
 #include <X11/Xlib.h>
 #undef None
@@ -1678,6 +1679,28 @@ void AdvanceRetro::Finish() { ::Finish(); }
 
 char** ar_start(int* argc, char** argv)
 {
+#ifdef _WIN32
+	// o Windows entrega as opções na página de código dele (ç e é viram outra coisa); o xemu espera UTF-8 nos nomes de arquivos
+	static std::vector<std::string> texts;
+	static std::vector<char*> pointers;
+	int wide_count = 0;
+	if (wchar_t** const wide = CommandLineToArgvW(GetCommandLineW(), &wide_count))
+	{
+		for (int i = 0; i < wide_count; i++)
+		{
+			std::string text(static_cast<size_t>(std::max(WideCharToMultiByte(CP_UTF8, 0, wide[i], -1, nullptr, 0, nullptr, nullptr), 1)), '\0');
+			WideCharToMultiByte(CP_UTF8, 0, wide[i], -1, text.data(), static_cast<int>(text.size()), nullptr, nullptr);
+			text.pop_back(); // o zero do fim
+			texts.push_back(std::move(text));
+		}
+		LocalFree(wide);
+		for (std::string& text : texts)
+			pointers.push_back(text.data());
+		*argc = wide_count;
+		pointers.push_back(nullptr);
+		argv = pointers.data();
+	}
+#endif
 	int kept = 0;
 	const int count = *argc;
 	const std::pair<std::string_view, std::string*> TEXTS[] = {{"--ar-ipc", &s_state.address}, {"--ar-controles", &s_state.controls_file},
