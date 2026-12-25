@@ -42,6 +42,7 @@ jobs:
         with: { path: ar }
       - name: Baixar o xemu e pôr o modo integrado
         run: |
+          apt-get update -q > /dev/null && apt-get install -qy curl > /dev/null # uma das partes do xemu é baixada com ele
           git config --global --add safe.directory '*'
           git clone -q --filter=blob:none https://github.com/xemu-project/xemu xemu
           cd xemu && git checkout -q "$(cat ../ar/BASE)" && git log -1 --format='%H %cd' && git describe --tags --match 'v*'
