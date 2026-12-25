@@ -1,0 +1,139 @@
+name: Compilar e testar
+
+# Compila o xemu com o modo integrado, a partir do commit de BASE, do mesmo jeito que o xemu oficial faz a versão de Windows.
+on:
+  workflow_dispatch:
+    inputs:
+      compilacao:
+        description: Só testar o emulador de uma compilação que já terminou (número da execução)
+        default: ''
+  push:
+    branches: [xbox]
+    paths: [BASE, aplicar.py, "src/**", "teste/**", ".github/workflows/compilar.yml"]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: compilar-xbox-${{ inputs.compilacao || 'nova' }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  windows:
+    name: Windows
+    if: ${{ !inputs.compilacao }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    # as ferramentas que o próprio xemu usa (ubuntu-win64-cross/gcc.Dockerfile do código dele), na versão da BASE
+    container:
+      image: ghcr.io/xemu-project/xemu-win64-toolchain-gcc:sha-2881edd
+    env:
+      CCACHE_DIR: /tmp/ccache-xemu
+      CCACHE_MAXSIZE: 800M
+      CROSSPREFIX: x86_64-w64-mingw32.static-
+      CROSSAR: x86_64-w64-mingw32.static-gcc-ar
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: ar }
+      - name: Baixar o xemu e pôr o modo integrado
+        run: |
+          git config --global --add safe.directory '*'
+          git clone -q --filter=blob:none https://github.com/xemu-project/xemu xemu
+          cd xemu && git checkout -q "$(cat ../ar/BASE)" && git log -1 --format='%H %cd' && git describe --tags --match 'v*'
+          python3 ../ar/aplicar.py . && git diff --stat
+      - uses: actions/cache/restore@v4
+        with: { path: /tmp/ccache-xemu, key: "ccache-xbox-${{ github.run_id }}", restore-keys: "ccache-xbox-" }
+      - name: Compilar
+        run: |
+          mkdir -p "$CCACHE_DIR" /tmp/lto; ccache -z || true
+          cd xemu && ./build.sh -p win64-cross --extra-cflags="-flto-incremental=/tmp/lto -flto-partition=cache" -Db_lto=true -Dx86_version=3
+          ccache -s || true; ls -la dist
+      - uses: actions/cache/save@v4
+        if: always()
+        with: { path: /tmp/ccache-xemu, key: "ccache-xbox-${{ github.run_id }}" }
+      - name: Montar o pacote
+        run: |
+          # o emulador leva junto as nossas mudanças, as licenças e o disco rígido vazio e livre do xemu-dashboard
+          mkdir -p pronto/codigo-advanceretro simbolos
+          cp xemu/dist/xemu.exe simbolos/xemu-AdvanceRetro.exe # com os nomes das funções, para saber onde foi, se um dia ele fechar sozinho
+          "${CROSSPREFIX}strip" -o pronto/xemu-AdvanceRetro.exe xemu/dist/xemu.exe; cp xemu/dist/LICENSE.txt pronto/
+          cp -r ar/BASE ar/aplicar.py ar/src ar/README.md ar/LICENSE pronto/codigo-advanceretro/
+          D=https://github.com/xemu-project/xemu-dashboard/releases/download/v20260516-0955
+          wget -q -O pronto/disco-livre.qcow2 $D/xbox_hdd.qcow2; wget -q -O pronto/LICENCA-disco-livre.txt $D/LICENSE
+          sha256sum pronto/disco-livre.qcow2; echo '00d7df7a2bc235f8801764f00b7f40e194d1e392f7a9619d6b2396c89770f6dd  pronto/disco-livre.qcow2' | sha256sum -c
+          printf '{ "emu": "xemu", "proto": 1, "base": "%s", "commit": "%s", "codigo": "https://github.com/%s/tree/%s" }\n' "$(git -C xemu describe --tags --match 'v*' | cut -c2- | cut -d- -f1)" "$(cat ar/BASE)" "$GITHUB_REPOSITORY" "$GITHUB_SHA" > pronto/advanceretro-integrado.json
+          cat pronto/advanceretro-integrado.json; ls -la pronto; sha256sum pronto/xemu-AdvanceRetro.exe
+          "${CROSSPREFIX}objdump" -p pronto/xemu-AdvanceRetro.exe | grep 'DLL Name'
+      - uses: actions/upload-artifact@v4
+        with: { name: AdvanceRetro-Xbox, path: pronto, if-no-files-found: error }
+      - uses: actions/upload-artifact@v4
+        with: { name: simbolos, path: simbolos, if-no-files-found: warn }
+
+  testar:
+    name: Testar no Windows
+    needs: [windows]
+    if: ${{ !cancelled() && (needs.windows.result == 'success' || inputs.compilacao) }}
+    runs-on: windows-2025
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: ar }
+      - name: Windows em português do Brasil
+        shell: pwsh
+        run: |
+          Set-Culture pt-BR
+          Set-WinHomeLocation -GeoId 32
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@v4
+        with: { name: AdvanceRetro-Xbox, path: emulador, run-id: "${{ inputs.compilacao || github.run_id }}", github-token: "${{ github.token }}" }
+      - name: Electron e vídeo por software
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          reg add 'HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\xemu-AdvanceRetro.exe' //v DumpFolder //t REG_EXPAND_SZ //d "$(cygpath -w "$PWD/quedas")" //f
+          reg add 'HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\xemu-AdvanceRetro.exe' //v DumpType //t REG_DWORD //d 1 //f; mkdir -p quedas
+          mkdir el && (cd el && npm init -y > /dev/null && npm i --no-audit --no-fund electron@44.9.3 && node node_modules/electron/install.js)
+          # a máquina não tem placa de vídeo: OpenGL e Vulkan pelo processador (Mesa) e o carregador oficial do Vulkan. Só no teste
+          gh release download -R pal1000/mesa-dist-win -p 'mesa3d-*-release-msvc.7z' -D mesa && 7z x -y -omesa mesa/*.7z x64 > /dev/null && ls mesa/x64
+          cp mesa/x64/opengl32.dll mesa/x64/libgallium_wgl.dll emulador/; cp mesa/x64/dxil.dll emulador/ 2>/dev/null || true
+          curl -sSfL -o vk.zip https://sdk.lunarg.com/sdk/download/latest/windows/vulkan-runtime-components.zip && 7z x -y -ovk vk.zip > /dev/null
+          cp "$(find vk -path '*x64*' -name vulkan-1.dll | head -1)" /c/Windows/System32/
+          reg add 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers' //v "$(cygpath -w "$PWD/mesa/x64/lvp_icd.x86_64.json")" //t REG_DWORD //d 0 //f
+      - name: Testar
+        env:
+          GALLIUM_DRIVER: llvmpipe
+        run: |
+          falhou=0
+          roda() { # nome, modo, vídeo (0 = OpenGL, 1 = Vulkan)
+            echo "== $1"; mkdir -p "saida/$1"
+            XEMU="$(cygpath -w "$PWD/emulador/xemu-AdvanceRetro.exe")" HD="$(cygpath -w "$PWD/emulador/disco-livre.qcow2")" SAIDA="$(cygpath -w "$PWD/saida/$1")" MODO=$2 VIDEO=$3 timeout 480 el/node_modules/electron/dist/electron.exe ar/teste/janela.cjs || falhou=1
+            taskkill //F //IM xemu-AdvanceRetro.exe > /dev/null 2>&1 || true
+            tail -n 15 "saida/$1/erros.txt" 2>/dev/null | cut -c1-300 || true
+          }
+          roda correndo correndo 0
+          roda jogo disco 0
+          roda jogo-vulkan disco 1
+          roda reabre reabre 0
+          roda inteiro inteiro 0
+          roda pausado pausado 0
+          roda reinicia reinicia 0
+          roda queda queda 0
+          roda estragado estragado 0
+          IGNORA=1 COM_PLACA=1 roda como-o-app disco 0
+          exit $falhou
+      - name: Onde parou, se fechou sozinho
+        if: always()
+        shell: pwsh
+        run: |
+          $cdb = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe'; Test-Path $cdb
+          Get-ChildItem quedas -Filter *.dmp -ErrorAction SilentlyContinue | Select-Object -First 3 | ForEach-Object { "== $($_.Name)"; & $cdb -z $_.FullName -i "$PWD\emulador" -c '.ecxr; lm m xemu*; kn 60; q' 2>&1 | Select-Object -First 160 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: resultado-do-teste, path: saida }
