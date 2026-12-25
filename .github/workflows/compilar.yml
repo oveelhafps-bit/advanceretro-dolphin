@@ -112,6 +112,8 @@ jobs:
           cp mesa/x64/{opengl32.dll,libgallium_wgl.dll} emulador/ # OpenGL pelo processador, só no teste
           reg add 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers' //v "$(cygpath -w "$PWD/mesa/x64/lvp_icd.x86_64.json")" //t REG_DWORD //d 0 //f
       - name: Testar
+        env:
+          GALLIUM_DRIVER: llvmpipe # o OpenGL pelo processador; sem isto o Mesa usa o Direct3D 12 da máquina de testes, que falha
         run: |
           falhou=0
           roda() { # nome, modo

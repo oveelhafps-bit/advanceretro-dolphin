@@ -1086,6 +1086,12 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpara
         }
         SetCursor(s_state.hide_cursor ? nullptr : LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)));
         return TRUE;
+    // numa janela sem borda, o SDL diz ao Windows que a área de dentro tem sempre o tamanho com que ela nasceu
+    case WM_NCCALCSIZE:
+        if (s_state.parent && wparam) {
+            return 0; // a área de dentro é a janela toda
+        }
+        break;
     // dentro de outra janela, só o ValidateRect do SDL não basta: o Windows pede para redesenhar sem parar
     case WM_PAINT: {
         PAINTSTRUCT paint;
