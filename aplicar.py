@@ -10,7 +10,7 @@ import sys
 AQUI = os.path.dirname(os.path.abspath(__file__))
 XEMU, MESON, SET, INPUT = 'ui/xemu.c', 'ui/meson.build', 'ui/xemu-settings.cc', 'ui/xemu-input.c'
 HUD, AVISOS, RC = 'ui/xui/main.cc', 'ui/xui/notifications.cc', 'version.rc'
-PGRAPH = 'hw/xbox/nv2a/pgraph/pgraph.c'
+PGRAPH, DXGI = 'hw/xbox/nv2a/pgraph/pgraph.c', 'ui/xui/win32-dxgi-present.cc'
 INC = '#include "advanceretro.h"\n'
 
 # arquivo, trecho original, trecho novo
@@ -42,6 +42,11 @@ GANCHOS = [
     # salvar com o jogo já pausado: o xemu só avisa as partes do console quando o jogo está andando. Sem o aviso, a placa de vídeo não
     # guarda a imagem na memória e solta uma trava que não pegou: no Windows, tudo para
     ('migration/savevm.c', '    global_state_store();\n    vm_stop(RUN_STATE_SAVE_VM);\n', '    global_state_store();\n    if (!runstate_is_live(saved_state)) {\n        vm_state_notify(false, RUN_STATE_SAVE_VM);\n    }\n    vm_stop(RUN_STATE_SAVE_VM);\n'),
+    # NVIDIA: a imagem dividida com o Direct3D só pode ser usada pelo OpenGL depois de travada. Sem isso, a placa recusa, e o que sobra
+    # (OpenGL direto numa janela que já foi do DXGI) fica preto
+    (DXGI, '    if (!create_fbo(m_interop_fbo, m_interop_tex)) {\n        return false;\n    }\n',
+     '    if (!m_wgl_dx_lock_objects_nv(m_wgl_device, 1, &m_wgl_object)) {\n        fprintf(stderr, "win32_dxgi_present: wglDXLockObjectsNV failed (WinError=0x%X)\\n",\n                static_cast<unsigned int>(GetLastError()));\n        ReleaseSharedResources();\n        return false;\n    }\n    if (!create_fbo(m_interop_fbo, m_interop_tex)) {\n        return false;\n    }\n    m_wgl_dx_unlock_objects_nv(m_wgl_device, 1, &m_wgl_object);\n'),
+    (DXGI, '        return;\n    }\n    m_wgl_dx_lock_objects_nv(m_wgl_device, 1, &m_wgl_object);\n', '        return;\n    }\n'),
     # trocar entre OpenGL e Vulkan enquanto outra parte mexe na resolução: cada uma esperava a outra para sempre
     (PGRAPH, '    if (pg->renderer_switch_phase == PGRAPH_RENDERER_SWITCH_PHASE_CPU_WAITING) {\n        qemu_mutex_lock(&d->pgraph.renderer_lock);\n',
      '    if (pg->renderer_switch_phase == PGRAPH_RENDERER_SWITCH_PHASE_CPU_WAITING &&\n        qemu_mutex_trylock(&d->pgraph.renderer_lock)) {\n        // in use: let it finish, and try again\n        qemu_mutex_unlock(&d->pfifo.lock);\n        g_usleep(200);\n        qemu_mutex_lock(&d->pfifo.lock);\n        d->pfifo.fifo_kick = true;\n    } else if (pg->renderer_switch_phase == PGRAPH_RENDERER_SWITCH_PHASE_CPU_WAITING) {\n'),
