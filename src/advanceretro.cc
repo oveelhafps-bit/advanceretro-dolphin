@@ -1774,6 +1774,13 @@ char** ar_start(int* argc, char** argv)
 
 bool ar_active(void) { return s_state.requested; }
 
+// no Windows, o xemu mostra a imagem pelo DXGI. AR_XBOX_DXGI=0: pelo OpenGL direto, se numa placa a imagem não aparecer dentro da janela do app
+bool ar_use_dxgi(void)
+{
+	const char* const env = ar_active() ? std::getenv("AR_XBOX_DXGI") : nullptr;
+	return !env || std::strcmp(env, "0") != 0;
+}
+
 const char* ar_data_dir(void)
 {
 	static const std::string dir = [] {

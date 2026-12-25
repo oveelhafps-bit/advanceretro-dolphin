@@ -29,6 +29,7 @@ GANCHOS = [
     (XEMU, 'SDL_WINDOW_HIGH_PIXEL_DENSITY);\n', 'SDL_WINDOW_HIGH_PIXEL_DENSITY |\n        (ar_active() ? SDL_WINDOW_HIDDEN | SDL_WINDOW_BORDERLESS : 0));\n'),
     (XEMU, '    if (m_context == NULL) {\n', '    if (m_context == NULL) {\n        ar_graphics_failed("no OpenGL 4.0");\n'),
     (XEMU, '    // Initialize offscreen rendering context now\n', '    ar_attach_window(m_window);\n\n    // Initialize offscreen rendering context now\n'),
+    (XEMU, '    win32_dxgi_present_init(m_window);\n', '    if (ar_use_dxgi()) {\n        win32_dxgi_present_init(m_window);\n    }\n'),
     (XEMU, '        // HUD must process events first so that', '        if (ar_handle_event(ev)) {\n            xemu_main_loop_unlock();\n            continue;\n        }\n\n        // HUD must process events first so that'),
     (XEMU, '    update_fps();\n\n#if 0\n', '    update_fps();\n    ar_vblank();\n\n#if 0\n'),
     # os controles são os do app

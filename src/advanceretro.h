@@ -16,6 +16,7 @@ extern "C" {
 
 char** ar_start(int* argc, char** argv); // primeira coisa do programa: tira da linha de comando o que é nosso
 bool ar_active(void);
+bool ar_use_dxgi(void); // Windows: mostrar a imagem pelo DXGI, como o xemu comum
 const char* ar_data_dir(void); // a pasta do app, no lugar da do xemu
 void ar_configure(void); // depois de a configuração ser lida
 void ar_attach_window(SDL_Window* window);

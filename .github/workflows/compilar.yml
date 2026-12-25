@@ -110,6 +110,7 @@ jobs:
       - name: Testar
         env:
           GALLIUM_DRIVER: llvmpipe
+          SIMBOLOS: '.' # se parar de responder, mostra onde
         run: |
           falhou=0
           roda() { # nome, modo, vídeo (0 = OpenGL, 1 = Vulkan)
