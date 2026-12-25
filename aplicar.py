@@ -39,6 +39,9 @@ GANCHOS = [
     # a memória de ajustes do console: trocar para tela larga com o jogo aberto
     ('hw/xbox/smbus_storage.c', '#include "smbus.h"\n', '#include "smbus.h"\n#include "ui/advanceretro.h"\n'),
     ('hw/xbox/smbus_storage.c', '        close(fd);\n    } else {\n', '        close(fd);\n        ar_console_eeprom(s->data, s->size);\n    } else {\n'),
+    # salvar com o jogo já pausado: o xemu só avisa as partes do console quando o jogo está andando. Sem o aviso, a placa de vídeo não
+    # guarda a imagem na memória e solta uma trava que não pegou: no Windows, tudo para
+    ('migration/savevm.c', '    global_state_store();\n    vm_stop(RUN_STATE_SAVE_VM);\n', '    global_state_store();\n    if (!runstate_is_live(saved_state)) {\n        vm_state_notify(false, RUN_STATE_SAVE_VM);\n    }\n    vm_stop(RUN_STATE_SAVE_VM);\n'),
     # trocar entre OpenGL e Vulkan enquanto outra parte mexe na resolução: cada uma esperava a outra para sempre
     (PGRAPH, '    if (pg->renderer_switch_phase == PGRAPH_RENDERER_SWITCH_PHASE_CPU_WAITING) {\n        qemu_mutex_lock(&d->pgraph.renderer_lock);\n',
      '    if (pg->renderer_switch_phase == PGRAPH_RENDERER_SWITCH_PHASE_CPU_WAITING &&\n        qemu_mutex_trylock(&d->pgraph.renderer_lock)) {\n        // in use: let it finish, and try again\n        qemu_mutex_unlock(&d->pfifo.lock);\n        g_usleep(200);\n        qemu_mutex_lock(&d->pfifo.lock);\n        d->pfifo.fifo_kick = true;\n    } else if (pg->renderer_switch_phase == PGRAPH_RENDERER_SWITCH_PHASE_CPU_WAITING) {\n'),
