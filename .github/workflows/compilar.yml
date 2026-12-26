@@ -9,7 +9,7 @@ on:
         default: ''
   push:
     branches: [x360]
-    paths: [BASE, mudancas.patch, "src/**", "teste/**", ".github/workflows/compilar.yml"]
+    paths: [BASE, .gitattributes, mudancas.patch, "src/**", "teste/**", ".github/workflows/compilar.yml"]
 
 permissions:
   contents: read
