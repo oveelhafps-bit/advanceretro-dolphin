@@ -1,0 +1,886 @@
+diff --git a/src/xenia/app/emulator_window.cc b/src/xenia/app/emulator_window.cc
+index 71856ce..fb7d2f3 100644
+--- a/src/xenia/app/emulator_window.cc
++++ b/src/xenia/app/emulator_window.cc
+@@ -9,6 +9,8 @@
+ 
+ #include "xenia/app/emulator_window.h"
+ 
++#include "xenia/app/advanceretro.h"
++
+ #include <regex>
+ 
+ #include "third_party/imgui/imgui.h"
+@@ -278,7 +280,8 @@ void EmulatorWindow::ShutdownGraphicsSystemPresenterPainting() {
+ }
+ 
+ void EmulatorWindow::OnEmulatorInitialized() {
+-  if (!emulator_->kernel_state()
++  if (!advanceretro::PrepareProfile() &&
++      !emulator_->kernel_state()
+            ->xam_state()
+            ->profile_manager()
+            ->GetAccountCount()) {
+@@ -1077,7 +1080,7 @@ void EmulatorWindow::ApplyDisplayConfigForCvars() {
+ }
+ 
+ void EmulatorWindow::OnKeyDown(ui::KeyEvent& e) {
+-  if (!emulator_initialized_) {
++  if (!emulator_initialized_ || advanceretro::IsActive()) {
+     return;
+   }
+ 
+@@ -2336,8 +2339,20 @@ std::string EmulatorWindow::CanonicalizeFileExtension(
+   return xe::utf8::lower_ascii(xe::path_to_utf8(path.extension()));
+ }
+ 
++// AdvanceRetro: tells the app when a title can't be opened.
+ xe::X_STATUS EmulatorWindow::RunTitle(
+     const std::filesystem::path& path_to_file) {
++  const X_STATUS result = RunTitleInternal(path_to_file);
++  if (XFAILED(result)) {
++    advanceretro::Fail(
++        "O jogo não abriu. O arquivo pode estar incompleto ou num formato que "
++        "o emulador não lê (use .iso, .xex, .zar ou a pasta do jogo).");
++  }
++  return result;
++}
++
++xe::X_STATUS EmulatorWindow::RunTitleInternal(
++    const std::filesystem::path& path_to_file) {
+   std::error_code ec = {};
+   bool titleExists = std::filesystem::exists(path_to_file, ec);
+ 
+diff --git a/src/xenia/app/emulator_window.h b/src/xenia/app/emulator_window.h
+index 1c4564d..dabfd4e 100644
+--- a/src/xenia/app/emulator_window.h
++++ b/src/xenia/app/emulator_window.h
+@@ -85,6 +85,7 @@ class EmulatorWindow {
+   void OnEmulatorInitialized();
+ 
+   xe::X_STATUS RunTitle(const std::filesystem::path& path_to_file);
++  xe::X_STATUS RunTitleInternal(const std::filesystem::path& path_to_file);
+   // Replaces the exited title with the one it requested through XAM.
+   xe::X_STATUS LaunchNextTitle();
+   // Cleans up after a title that exited to the dashboard, leaving Xenia open.
+@@ -94,6 +95,9 @@ class EmulatorWindow {
+   void ToggleFullscreen();
+   void SetInitializingShaderStorage(bool initializing);
+ 
++  // AdvanceRetro: public, as the app changes these settings.
++  void ApplyDisplayConfigForCvars();
++
+   void TakeScreenshot();
+   void ExportScreenshot(const xe::ui::RawImage& image);
+   bool SaveImage(const std::filesystem::path& path,
+@@ -256,7 +260,6 @@ class EmulatorWindow {
+   GetGuestOutputPaintEffectForCvarValue(const std::string& cvar_value);
+   static ui::Presenter::GuestOutputPaintConfig
+   GetGuestOutputPaintConfigForCvars();
+-  void ApplyDisplayConfigForCvars();
+ 
+   void OnKeyDown(ui::KeyEvent& e);
+   void OnMouseDown(const ui::MouseEvent& e);
+diff --git a/src/xenia/app/xenia_main.cc b/src/xenia/app/xenia_main.cc
+index 666e2c0..b958f0b 100644
+--- a/src/xenia/app/xenia_main.cc
++++ b/src/xenia/app/xenia_main.cc
+@@ -60,6 +60,7 @@
+ #if XE_PLATFORM_LINUX
+ #include "xenia/hid/keyboard/keyboard_hid.h"
+ #endif  // XE_PLATFORM_LINUX
++#include "xenia/app/advanceretro.h"
+ #include "xenia/hid/nop/nop_hid.h"
+ #if !XE_PLATFORM_ANDROID
+ #include "xenia/hid/sdl/sdl_hid.h"
+@@ -451,6 +452,12 @@ std::unique_ptr<gpu::GraphicsSystem> EmulatorApp::CreateGraphicsSystem() {
+ std::vector<std::unique_ptr<hid::InputDriver>> EmulatorApp::CreateInputDrivers(
+     ui::Window* window) {
+   std::vector<std::unique_ptr<hid::InputDriver>> drivers;
++  if (advanceretro::IsActive()) {
++    // Everything (keyboard, controllers, who is playing from afar) comes joined.
++    drivers.push_back(advanceretro::CreateInputDriver(
++        window, EmulatorWindow::kZOrderHidInput));
++    return drivers;
++  }
+   if (cvars::hid.compare("nop") == 0) {
+     drivers.emplace_back(
+         xe::hid::nop::Create(window, EmulatorWindow::kZOrderHidInput));
+@@ -507,6 +514,11 @@ bool EmulatorApp::OnInitialize() {
+ 
+   config::SetupConfig(storage_root);
+ 
++  // AdvanceRetro: this version only runs inside the app.
++  if (!advanceretro::Start()) {
++    return false;
++  }
++
+   // Honor a storage_root set in the config file, which is read only now.
+   if (!cvars::storage_root.empty()) {
+     const std::filesystem::path config_storage_root =
+@@ -581,6 +593,7 @@ bool EmulatorApp::OnInitialize() {
+     XELOGE("Failed to create the main emulator window");
+     return false;
+   }
++  advanceretro::Attach(emulator_.get(), emulator_window_.get(), app_context());
+ 
+   // Setup the emulator and run its loop in a separate thread.
+   emulator_thread_quit_requested_.store(false, std::memory_order_relaxed);
+@@ -592,6 +605,7 @@ bool EmulatorApp::OnInitialize() {
+ }
+ 
+ void EmulatorApp::OnDestroy() {
++  advanceretro::Finish();
+   ShutdownEmulatorThreadFromUIThread();
+ 
+   if (cvars::discord) {
+@@ -626,6 +640,7 @@ void EmulatorApp::EmulatorThread() {
+       CreateAudioSystem, CreateGraphicsSystem, CreateInputDrivers);
+   if (XFAILED(result)) {
+     XELOGE("Failed to setup emulator: {:08X}", result);
++    advanceretro::Fail("O emulador não conseguiu iniciar neste computador.");
+     app_context().RequestDeferredQuit();
+     return;
+   }
+@@ -752,6 +767,7 @@ void EmulatorApp::EmulatorThread() {
+ 
+   emulator_->on_shader_storage_initialization.AddListener(
+       [this](bool initializing) {
++        advanceretro::Preparing(initializing);
+         app_context().CallInUIThread([this, initializing]() {
+           emulator_window_->SetInitializingShaderStorage(initializing);
+         });
+@@ -809,7 +825,11 @@ void EmulatorApp::EmulatorThread() {
+     xe::threading::Wait(emulator_thread_event_.get(), false);
+     emulator_->WaitUntilExit();
+ 
+-    switch (emulator_->ConsumeTitleExitRequest()) {
++    const auto exit_request = emulator_->ConsumeTitleExitRequest();
++    if (exit_request != Emulator::TitleExitRequest::kLaunchNext) {
++      advanceretro::TitleEnded();
++    }
++    switch (exit_request) {
+       case Emulator::TitleExitRequest::kLaunchNext:
+         app_context().CallInUIThread(
+             [this]() { emulator_window_->LaunchNextTitle(); });
+diff --git a/src/xenia/apu/apu_flags.cc b/src/xenia/apu/apu_flags.cc
+index 1be7bf5..aafe3c8 100644
+--- a/src/xenia/apu/apu_flags.cc
++++ b/src/xenia/apu/apu_flags.cc
+@@ -9,4 +9,10 @@
+ 
+ #include "xenia/apu/apu_flags.h"
+ 
+-DEFINE_bool(mute, false, "Mutes all audio output.", "APU")
++DEFINE_bool(mute, false, "Mutes all audio output.", "APU");
++
++namespace xe {
++namespace apu {
++std::atomic<float> app_volume{1.0f};
++}  // namespace apu
++}  // namespace xe
+diff --git a/src/xenia/apu/apu_flags.h b/src/xenia/apu/apu_flags.h
+index d48a32d..d435e03 100644
+--- a/src/xenia/apu/apu_flags.h
++++ b/src/xenia/apu/apu_flags.h
+@@ -10,7 +10,17 @@
+ #ifndef XENIA_APU_APU_FLAGS_H_
+ #define XENIA_APU_APU_FLAGS_H_
+ 
++#include <atomic>
++
+ #include "xenia/base/cvar.h"
++
+ DECLARE_bool(mute)
+ 
++namespace xe {
++namespace apu {
++// AdvanceRetro: volume chosen in the app, from 0 to 1, on top of the title's.
++extern std::atomic<float> app_volume;
++}  // namespace apu
++}  // namespace xe
++
+ #endif  // XENIA_APU_APU_FLAGS_H_
+diff --git a/src/xenia/apu/sdl/sdl_audio_driver.cc b/src/xenia/apu/sdl/sdl_audio_driver.cc
+index f2ad10e..faa762a 100644
+--- a/src/xenia/apu/sdl/sdl_audio_driver.cc
++++ b/src/xenia/apu/sdl/sdl_audio_driver.cc
+@@ -90,7 +90,8 @@ bool SDLAudioDriver::Initialize() {
+     XELOGE("SDL_OpenAudioDeviceStream() failed: {}", SDL_GetError());
+     return false;
+   }
+-  SDL_SetAudioStreamGain(sdl_stream_, volume_);
++  applied_app_volume_ = app_volume;
++  SDL_SetAudioStreamGain(sdl_stream_, volume_ * applied_app_volume_);
+ 
+   SDL_ResumeAudioStreamDevice(sdl_stream_);
+ 
+@@ -98,6 +99,10 @@ bool SDLAudioDriver::Initialize() {
+ }
+ 
+ void SDLAudioDriver::SubmitFrame(float* frame) {
++  if (applied_app_volume_ != app_volume) {
++    applied_app_volume_ = app_volume;
++    SetVolume(volume_);
++  }
+   float* output_frame;
+   {
+     std::unique_lock<std::mutex> guard(frames_mutex_);
+@@ -132,7 +137,7 @@ void SDLAudioDriver::Resume() {
+ void SDLAudioDriver::SetVolume(float volume) {
+   volume_ = volume;
+   if (sdl_stream_) {
+-    SDL_SetAudioStreamGain(sdl_stream_, volume);
++    SDL_SetAudioStreamGain(sdl_stream_, volume * app_volume);
+   }
+ }
+ 
+diff --git a/src/xenia/apu/sdl/sdl_audio_driver.h b/src/xenia/apu/sdl/sdl_audio_driver.h
+index f7a0465..ab88328 100644
+--- a/src/xenia/apu/sdl/sdl_audio_driver.h
++++ b/src/xenia/apu/sdl/sdl_audio_driver.h
+@@ -51,6 +51,7 @@ class SDLAudioDriver : public AudioDriver {
+   uint32_t sdl_stream_channels_ = 0;
+ 
+   float volume_ = 1.0f;
++  float applied_app_volume_ = 1.0f;
+ 
+   uint32_t frame_frequency_;
+   uint32_t frame_channels_;
+diff --git a/src/xenia/apu/xaudio2/xaudio2_audio_driver.cc b/src/xenia/apu/xaudio2/xaudio2_audio_driver.cc
+index a67dcf2..562b753 100644
+--- a/src/xenia/apu/xaudio2/xaudio2_audio_driver.cc
++++ b/src/xenia/apu/xaudio2/xaudio2_audio_driver.cc
+@@ -206,6 +206,11 @@ bool XAudio2AudioDriver::InitializeObjects(Objects& objects) {
+ void XAudio2AudioDriver::SubmitFrame(float* frame) {
+   HRESULT hr;
+ 
++  if (applied_app_volume_ != app_volume) {
++    applied_app_volume_ = app_volume;
++    SetVolume(volume_);
++  }
++
+   api::XAUDIO2_VOICE_STATE state;
+   if (api_minor_version_ >= 8) {
+     objects_.api_2_8.pcm_voice->GetState(&state,
+@@ -274,9 +279,11 @@ void XAudio2AudioDriver::Resume() {
+ }
+ 
+ void XAudio2AudioDriver::SetVolume(float volume) {
++  volume_ = volume;
+   if (cvars::mute) {
+     return;
+   }
++  volume *= app_volume;
+ 
+   if (api_minor_version_ >= 8) {
+     objects_.api_2_8.pcm_voice->SetVolume(volume);
+diff --git a/src/xenia/apu/xaudio2/xaudio2_audio_driver.h b/src/xenia/apu/xaudio2/xaudio2_audio_driver.h
+index f7382bd..ef7bc62 100644
+--- a/src/xenia/apu/xaudio2/xaudio2_audio_driver.h
++++ b/src/xenia/apu/xaudio2/xaudio2_audio_driver.h
+@@ -55,6 +55,9 @@ class XAudio2AudioDriver : public AudioDriver {
+   // even beyond the 6 guest cores.
+   api::XAUDIO2_PROCESSOR kProcessor = 0x00000001;
+ 
++  float volume_ = 1.0f;
++  float applied_app_volume_ = 1.0f;
++
+   // InitializeObjects and ShutdownObjects must be called only in the lifecycle
+   // management thread with COM MTA initialized.
+   template <typename Objects>
+diff --git a/src/xenia/base/clock.cc b/src/xenia/base/clock.cc
+index cd9e236..22d9cb2 100644
+--- a/src/xenia/base/clock.cc
++++ b/src/xenia/base/clock.cc
+@@ -9,6 +9,8 @@
+ 
+ #include "xenia/base/clock.h"
+ 
++#include <atomic>
++
+ #include <mutex>
+ 
+ #include "xenia/base/assert.h"
+@@ -90,6 +92,14 @@ void RecomputeGuestTickScalar() {
+   guest_tick_ratio_ = frac;
+ }
+ 
++// AdvanceRetro: while the title is paused, guest time does not pass.
++static std::atomic<bool> guest_paused_{false};
++
++void Clock::set_guest_paused(bool paused) {
++  QueryGuestTickCount();  // Count what has passed until now.
++  guest_paused_ = paused;
++}
++
+ // Update the guest timer for all threads.
+ // Return a copy of the value so locking is reduced.
+ uint64_t UpdateGuestClock() {
+@@ -107,6 +117,9 @@ uint64_t UpdateGuestClock() {
+                                    ? host_tick_count - last_host_tick_count_
+                                    : 0;
+     last_host_tick_count_ = host_tick_count;
++    if (guest_paused_.load(std::memory_order_relaxed)) {
++      return last_guest_tick_count_;
++    }
+     uint64_t guest_tick_delta =
+         host_tick_delta * guest_tick_ratio_.first / guest_tick_ratio_.second;
+     last_guest_tick_count_ += guest_tick_delta;
+diff --git a/src/xenia/base/clock.h b/src/xenia/base/clock.h
+index 28e7a40..bf6daaf 100644
+--- a/src/xenia/base/clock.h
++++ b/src/xenia/base/clock.h
+@@ -58,6 +58,9 @@ class Clock {
+ 
+   // Guest time scalar.
+   static double guest_time_scalar();
++  // AdvanceRetro: freezes the guest clock while the title is paused.
++  static void set_guest_paused(bool paused);
++
+   // Sets the guest time scalar, adjusting tick and wall clock speed.
+   // Ex: 1x=normal, 2x=double speed, 1/2x=half speed.
+   static void set_guest_time_scalar(double scalar);
+diff --git a/src/xenia/base/system.h b/src/xenia/base/system.h
+index 33383ea..a4e91fa 100644
+--- a/src/xenia/base/system.h
++++ b/src/xenia/base/system.h
+@@ -60,6 +60,11 @@ enum class SimpleMessageBoxType {
+ // This is expected to block the caller until the message box is closed.
+ void ShowSimpleMessageBox(SimpleMessageBoxType type, std::string_view message);
+ 
++// AdvanceRetro: in the integrated mode, messages go to the app instead of
++// opening a box behind it. Returns true if the message was delivered.
++extern bool (*simple_message_box_hook)(SimpleMessageBoxType type,
++                                       std::string_view message);
++
+ #if XE_PLATFORM_GNU_LINUX
+ // Blocking message box with the buttons given, shown left to right. Enter,
+ // Escape and closing the message box press the default button. Returns the
+diff --git a/src/xenia/base/system_gnulinux.cc b/src/xenia/base/system_gnulinux.cc
+index b01bab9..fd121e2 100644
+--- a/src/xenia/base/system_gnulinux.cc
++++ b/src/xenia/base/system_gnulinux.cc
+@@ -65,7 +65,13 @@ void LaunchFileExplorer(const std::filesystem::path& path) {
+   OpenUrl(std::filesystem::absolute(path, ec).string());
+ }
+ 
++bool (*simple_message_box_hook)(SimpleMessageBoxType type,
++                                std::string_view message) = nullptr;
++
+ void ShowSimpleMessageBox(SimpleMessageBoxType type, std::string_view message) {
++  if (simple_message_box_hook && simple_message_box_hook(type, message)) {
++    return;
++  }
+   void* libsdl3 = LoadSDL3Library();
+   assert_not_null(libsdl3);
+   if (libsdl3) {
+diff --git a/src/xenia/base/system_win.cc b/src/xenia/base/system_win.cc
+index 4bb09eb..b9acbae 100644
+--- a/src/xenia/base/system_win.cc
++++ b/src/xenia/base/system_win.cc
+@@ -29,8 +29,14 @@ void LaunchFileExplorer(const std::filesystem::path& url) {
+                 SW_SHOWNORMAL);
+ }
+ 
++bool (*simple_message_box_hook)(SimpleMessageBoxType type,
++                                std::string_view message) = nullptr;
++
+ void ShowSimpleMessageBox(SimpleMessageBoxType type,
+                           const std::string_view message) {
++  if (simple_message_box_hook && simple_message_box_hook(type, message)) {
++    return;
++  }
+   const wchar_t* title;
+   std::u16string wide_message = xe::to_utf16(message);
+   DWORD type_flags = MB_OK | MB_APPLMODAL | MB_SETFOREGROUND;
+diff --git a/src/xenia/emulator.cc b/src/xenia/emulator.cc
+index acc5ad5..a442985 100644
+--- a/src/xenia/emulator.cc
++++ b/src/xenia/emulator.cc
+@@ -1247,16 +1247,43 @@ void Emulator::Pause() {
+   auto current_thread = kernel::XThread::IsInThread()
+                             ? kernel::XThread::GetCurrentThread()
+                             : nullptr;
+-  for (auto thread : threads) {
++  // AdvanceRetro: stopping a thread in the middle of host code may leave a host
++  // lock (the heap one, for instance) held forever, freezing the whole emulator.
++  // Stop it only where that can't happen - in the code of the title itself or in
++  // a wait. The GPU and the sound are stopped already, so a thread that can't be
++  // stopped now will be waiting soon anyway: go around all of them for a while.
++  std::vector<kernel::object_ref<kernel::XThread>> running_threads;
++  for (auto& thread : threads) {
+     // Don't pause ourself or host threads.
+-    if (thread == current_thread || !thread->can_debugger_suspend()) {
+-      continue;
++    if (thread != current_thread && thread->can_debugger_suspend() &&
++        thread->is_running()) {
++      running_threads.push_back(thread);
+     }
+-
+-    if (thread->is_running()) {
+-      thread->thread()->Suspend(nullptr);
++  }
++  // The lock is held while stopping the threads (none of them can be stopped
++  // while holding it), but not between the rounds, as they may be waiting for it.
++  for (int attempt = 0; attempt < 400 && !running_threads.empty(); ++attempt) {
++    if (!lock.owns_lock()) {
++      lock.lock();
++    }
++    std::erase_if(running_threads, [this](auto& thread) {
++      threading::Thread* const host_thread = thread->thread();
++      if (!host_thread->Suspend(nullptr)) {
++        return true;
++      }
++      if (host_thread->IsAtTerminationSafePoint()) {
++        paused_threads_.push_back(thread);
++        return true;
++      }
++      host_thread->Resume(nullptr);
++      return false;
++    });
++    if (!running_threads.empty()) {
++      lock.unlock();
++      threading::Sleep(std::chrono::microseconds(500));
+     }
+   }
++  Clock::set_guest_paused(true);
+ 
+   XELOGD("! EMULATOR PAUSED !");
+ }
+@@ -1268,22 +1295,14 @@ void Emulator::Resume() {
+   paused_ = false;
+   XELOGD("! EMULATOR RESUMED !");
+ 
++  Clock::set_guest_paused(false);
+   graphics_system_->Resume();
+   audio_system_->Resume();
+ 
+-  auto threads =
+-      kernel_state()->object_table()->GetObjectsByType<kernel::XThread>(
+-          kernel::XObject::Type::Thread);
+-  for (auto thread : threads) {
+-    if (!thread->can_debugger_suspend()) {
+-      // Don't pause host threads.
+-      continue;
+-    }
+-
+-    if (!thread->is_running()) {
+-      thread->thread()->Resume(nullptr);
+-    }
++  for (auto& thread : paused_threads_) {
++    thread->thread()->Resume(nullptr);
+   }
++  paused_threads_.clear();
+ }
+ 
+ bool Emulator::SaveToFile(const std::filesystem::path& path) {
+diff --git a/src/xenia/emulator.h b/src/xenia/emulator.h
+index 8b286bd..933b294 100644
+--- a/src/xenia/emulator.h
++++ b/src/xenia/emulator.h
+@@ -421,6 +421,8 @@ class Emulator {
+   std::unique_ptr<kernel::util::GameInfoDatabase> game_info_database_;
+ 
+   bool paused_;
++  // AdvanceRetro: threads stopped by Pause.
++  std::vector<kernel::object_ref<kernel::XThread>> paused_threads_;
+   bool restoring_;
+   threading::Fence restore_fence_;  // Fired on restore finish.
+ };
+diff --git a/src/xenia/gpu/graphics_system.cc b/src/xenia/gpu/graphics_system.cc
+index 399ab77..aa4d6e0 100644
+--- a/src/xenia/gpu/graphics_system.cc
++++ b/src/xenia/gpu/graphics_system.cc
+@@ -517,6 +517,7 @@ void GraphicsSystem::MarkVblank() {
+ }
+ 
+ void GraphicsSystem::OnGuestSwap() {
++  guest_swap_count_.fetch_add(1, std::memory_order_relaxed);
+   const uint64_t now = Clock::QueryHostTickCount();
+ 
+   if (!frame_rate_tick_frequency_) {
+diff --git a/src/xenia/gpu/graphics_system.h b/src/xenia/gpu/graphics_system.h
+index 9516979..942f81b 100644
+--- a/src/xenia/gpu/graphics_system.h
++++ b/src/xenia/gpu/graphics_system.h
+@@ -107,6 +107,11 @@ class GraphicsSystem {
+   // Command processor thread.
+   void OnGuestSwap();
+ 
++  // AdvanceRetro: how many images the title has shown.
++  uint32_t guest_swap_count() const {
++    return guest_swap_count_.load(std::memory_order_relaxed);
++  }
++
+   // Measured from guest swaps, not host paints.
+   float GetFramesPerSecond() const {
+     return frame_rate_frames_per_second_.load(std::memory_order_relaxed);
+@@ -169,6 +174,7 @@ class GraphicsSystem {
+   uint64_t frame_rate_previous_swap_ticks_ = 0;
+ 
+   std::atomic<uint64_t> frame_rate_last_swap_ticks_{0};
++  std::atomic<uint32_t> guest_swap_count_{0};
+ 
+   std::atomic<float> frame_rate_frames_per_second_{0.0f};
+ 
+diff --git a/src/xenia/ui/window.cc b/src/xenia/ui/window.cc
+index 7bda8d3..684801c 100644
+--- a/src/xenia/ui/window.cc
++++ b/src/xenia/ui/window.cc
+@@ -24,6 +24,10 @@ DEFINE_int32(window_size_y, 720, "Xenia window height", "UI");
+ namespace xe {
+ namespace ui {
+ 
++uint64_t Window::app_parent = 0;
++bool (*Window::app_key_hook)(VirtualKey key, bool down, bool repeat,
++                             bool alt) = nullptr;
++
+ Window::Window(WindowedAppContext& app_context, const std::string_view title,
+                uint32_t desired_logical_width, uint32_t desired_logical_height)
+     : app_context_(app_context),
+@@ -604,6 +608,11 @@ void Window::OnFileDrop(FileDropEvent& e,
+ 
+ void Window::OnKeyDown(KeyEvent& e,
+                        WindowDestructionReceiver& destruction_receiver) {
++  if (app_key_hook &&
++      app_key_hook(e.virtual_key(), true, e.prev_state(), e.is_alt_pressed())) {
++    e.set_handled(true);
++    return;
++  }
+   PropagateEventThroughInputListeners(
+       [&e](auto listener) {
+         listener->OnKeyDown(e);
+@@ -617,6 +626,11 @@ void Window::OnKeyDown(KeyEvent& e,
+ 
+ void Window::OnKeyUp(KeyEvent& e,
+                      WindowDestructionReceiver& destruction_receiver) {
++  if (app_key_hook &&
++      app_key_hook(e.virtual_key(), false, false, e.is_alt_pressed())) {
++    e.set_handled(true);
++    return;
++  }
+   PropagateEventThroughInputListeners(
+       [&e](auto listener) {
+         listener->OnKeyUp(e);
+diff --git a/src/xenia/ui/window.h b/src/xenia/ui/window.h
+index 5c6d29b..a4c0406 100644
+--- a/src/xenia/ui/window.h
++++ b/src/xenia/ui/window.h
+@@ -31,6 +31,17 @@ namespace ui {
+ 
+ class Window {
+  public:
++  // AdvanceRetro: the window of the app the title is shown inside of (0 for a
++  // regular window). Must be set before opening the window.
++  static uint64_t app_parent;
++  // Receives every key before anything else (kNone with `down` false: the focus
++  // was lost, release everything). Returns true if the key is not for the title.
++  static bool (*app_key_hook)(VirtualKey key, bool down, bool repeat, bool alt);
++  // Shows, hides and places the embedded window, in physical pixels.
++  virtual void ShowEmbedded(bool show) {}
++  virtual void PlaceEmbedded(int32_t x, int32_t y, uint32_t width,
++                             uint32_t height) {}
++
+   // Transitions between these phases is sequential and looped (and >= and <=
+   // can be used for openness checks, for closedness checks ! of >= and <= is
+   // needed due to looping), with the exception of kDeleting that may be entered
+diff --git a/src/xenia/ui/window_gtk.cc b/src/xenia/ui/window_gtk.cc
+index fb6aab8..8506de1 100644
+--- a/src/xenia/ui/window_gtk.cc
++++ b/src/xenia/ui/window_gtk.cc
+@@ -121,7 +121,9 @@ GTKWindow::~GTKWindow() {
+ bool GTKWindow::OpenImpl() {
+   SetDefaultIconsOnce();
+ 
+-  window_ = gtk_window_new(GTK_WINDOW_TOPLEVEL);
++  // AdvanceRetro: inside the window of the app (only used for testing on X11),
++  // out of the reach of the window manager.
++  window_ = gtk_window_new(app_parent ? GTK_WINDOW_POPUP : GTK_WINDOW_TOPLEVEL);
+ 
+   gtk_window_set_title(GTK_WINDOW(window_), GetTitle().c_str());
+ 
+@@ -136,7 +138,8 @@ bool GTKWindow::OpenImpl() {
+   // Add the main menu (even if fullscreen was requested, for the initial layout
+   // calculation).
+   const auto* main_menu = dynamic_cast<const GTKMenuItem*>(GetMainMenu());
+-  GtkWidget* main_menu_widget = main_menu ? main_menu->handle() : nullptr;
++  GtkWidget* main_menu_widget =
++      main_menu && !app_parent ? main_menu->handle() : nullptr;
+   if (main_menu_widget) {
+     gtk_box_pack_start(GTK_BOX(box_), main_menu_widget, false, false, 0);
+   }
+@@ -179,7 +182,19 @@ bool GTKWindow::OpenImpl() {
+                    reinterpret_cast<gpointer>(this));
+ 
+   // Finally show all the widgets in the window, including the main menu.
++  if (app_parent) {
++    gtk_widget_realize(window_);
++    GdkWindow* const gdk_window = gtk_widget_get_window(window_);
++    Display* const xdisplay = GDK_WINDOW_XDISPLAY(gdk_window);
++    XReparentWindow(xdisplay, GDK_WINDOW_XID(gdk_window),
++                    ::Window(app_parent), 0, 0);
++    XSync(xdisplay, False);
++  }
+   gtk_widget_show_all(window_);
++  if (app_parent) {
++    XUnmapWindow(GDK_WINDOW_XDISPLAY(gtk_widget_get_window(window_)),
++                 GDK_WINDOW_XID(gtk_widget_get_window(window_)));
++  }
+ 
+   // Remove the size request after finishing the initial layout because it makes
+   // it impossible to make the window smaller.
+@@ -234,7 +249,37 @@ bool GTKWindow::OpenImpl() {
+ 
+ void GTKWindow::RequestCloseImpl() { gtk_window_close(GTK_WINDOW(window_)); }
+ 
++void GTKWindow::ShowEmbedded(bool show) {
++  if (!window_ || !app_parent) {
++    return;
++  }
++  GdkWindow* const gdk_window = gtk_widget_get_window(window_);
++  Display* const xdisplay = GDK_WINDOW_XDISPLAY(gdk_window);
++  if (show) {
++    XMapRaised(xdisplay, GDK_WINDOW_XID(gdk_window));
++    XSync(xdisplay, False);
++    XSetInputFocus(xdisplay, GDK_WINDOW_XID(gdk_window), RevertToParent,
++                   CurrentTime);
++  } else {
++    XUnmapWindow(xdisplay, GDK_WINDOW_XID(gdk_window));
++  }
++  XSync(xdisplay, False);
++}
++
++void GTKWindow::PlaceEmbedded(int32_t x, int32_t y, uint32_t width,
++                              uint32_t height) {
++  if (!window_ || !app_parent) {
++    return;
++  }
++  gdk_window_move_resize(gtk_widget_get_window(window_), x, y, int(width),
++                         int(height));
++  gtk_window_resize(GTK_WINDOW(window_), int(width), int(height));
++}
++
+ void GTKWindow::ApplyNewFullscreen() {
++  if (app_parent) {
++    return;
++  }
+   // Various functions here may trigger events that may result in the listeners
+   // being invoked, and potentially cause the destruction of the window or
+   // fullscreen being toggled from inside this function.
+@@ -559,6 +604,8 @@ void GTKWindow::EndBatchedSizeUpdate(
+ 
+ VirtualKey GTKWindow::TranslateVirtualKeyToUKLayout(guint keyval) {
+   switch (keyval) {
++    case GDK_KEY_Escape:
++      return VirtualKey::kEscape;
+     // Letters
+     case GDK_KEY_a:
+     case GDK_KEY_A:
+diff --git a/src/xenia/ui/window_gtk.h b/src/xenia/ui/window_gtk.h
+index 095e65c..40bd308 100644
+--- a/src/xenia/ui/window_gtk.h
++++ b/src/xenia/ui/window_gtk.h
+@@ -39,6 +39,10 @@ class GTKWindow : public Window {
+   // closed.
+   GtkWidget* window() const { return window_; }
+ 
++  void ShowEmbedded(bool show) override;
++  void PlaceEmbedded(int32_t x, int32_t y, uint32_t width,
++                     uint32_t height) override;
++
+  protected:
+   bool OpenImpl() override;
+   void RequestCloseImpl() override;
+diff --git a/src/xenia/ui/window_win.cc b/src/xenia/ui/window_win.cc
+index 34d70be..e77caef 100644
+--- a/src/xenia/ui/window_win.cc
++++ b/src/xenia/ui/window_win.cc
+@@ -117,6 +117,18 @@ bool Win32Window::OpenImpl() {
+   dpi_ = GetCurrentSystemDpi();
+   DWORD window_style = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
+   DWORD window_ex_style = WS_EX_APPWINDOW | WS_EX_CONTROLPARENT;
++  // AdvanceRetro: a layered child window has an image of its own - what the GPU
++  // draws in a regular window inside the one of the app may be not shown.
++  HWND app_parent_hwnd = reinterpret_cast<HWND>(uintptr_t(app_parent));
++  if (app_parent && !IsWindow(app_parent_hwnd)) {
++    XELOGE("AdvanceRetro: the window of the app does not exist");
++    return false;
++  }
++  if (app_parent) {
++    window_style = WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
++    window_ex_style = WS_EX_LAYERED;
++    main_menu = nullptr;
++  }
+   RECT window_size_rect;
+   window_size_rect.left = 0;
+   window_size_rect.top = 0;
+@@ -132,14 +144,17 @@ bool Win32Window::OpenImpl() {
+   hwnd_ = CreateWindowExW(
+       window_ex_style, L"XeniaWindowClass",
+       reinterpret_cast<LPCWSTR>(xe::to_utf16(GetTitle()).c_str()), window_style,
+-      CW_USEDEFAULT, CW_USEDEFAULT,
++      app_parent ? 0 : CW_USEDEFAULT, app_parent ? 0 : CW_USEDEFAULT,
+       window_size_rect.right - window_size_rect.left,
+-      window_size_rect.bottom - window_size_rect.top, nullptr, nullptr,
+-      hinstance, this);
++      window_size_rect.bottom - window_size_rect.top,
++      app_parent ? app_parent_hwnd : nullptr, nullptr, hinstance, this);
+   if (!hwnd_) {
+     XELOGE("CreateWindowExW failed");
+     return false;
+   }
++  if (app_parent) {
++    SetLayeredWindowAttributes(hwnd_, 0, 255, LWA_ALPHA);
++  }
+   // For per-monitor DPI, obtain the DPI of the monitor the window was created
+   // on, and adjust the initial normal size for it. If as a result of this
+   // resizing, the window is moved to a different monitor, the WM_DPICHANGED
+@@ -155,6 +170,9 @@ bool Win32Window::OpenImpl() {
+       initial_monitor_dpi = monitor_dpi_x;
+     }
+   }
++  if (app_parent) {
++    dpi_ = initial_monitor_dpi;
++  }
+   if (dpi_ != initial_monitor_dpi) {
+     dpi_ = initial_monitor_dpi;
+     WINDOWPLACEMENT initial_dpi_placement;
+@@ -225,7 +243,9 @@ bool Win32Window::OpenImpl() {
+                  reinterpret_cast<LPARAM>(icon_));
+   }
+ 
+-  if (IsFullscreen()) {
++  if (app_parent) {
++    // The app decides everything about the place of the window.
++  } else if (IsFullscreen()) {
+     // Go fullscreen after setting up everything related to the placement of the
+     // non-fullscreen window.
+     WindowDestructionReceiver destruction_receiver(this);
+@@ -240,7 +260,9 @@ bool Win32Window::OpenImpl() {
+   }
+ 
+   // Finally show the window.
+-  ShowWindow(hwnd_, SW_SHOWNORMAL);
++  if (!app_parent) {
++    ShowWindow(hwnd_, SW_SHOWNORMAL);
++  }
+ 
+   // Report the initial actual state after opening, messages for which might
+   // have missed if they were processed during CreateWindowExW when the HWND was
+@@ -330,7 +352,31 @@ uint32_t Win32Window::GetLatestDpiImpl() const {
+   return dpi_;
+ }
+ 
++void Win32Window::ShowEmbedded(bool show) {
++  if (!hwnd_ || !app_parent) {
++    return;
++  }
++  ShowWindow(hwnd_, show ? SW_SHOWNA : SW_HIDE);
++  if (show) {
++    SetFocus(hwnd_);
++  }
++}
++
++void Win32Window::PlaceEmbedded(int32_t x, int32_t y, uint32_t width,
++                                uint32_t height) {
++  if (!hwnd_ || !app_parent) {
++    return;
++  }
++  // On top: when resized, the invisible window of Chromium in the app goes over
++  // this one, and would take the clicks.
++  SetWindowPos(hwnd_, HWND_TOP, x, y, int(width), int(height),
++               SWP_NOOWNERZORDER | SWP_NOACTIVATE);
++}
++
+ void Win32Window::ApplyNewFullscreen() {
++  if (app_parent) {
++    return;
++  }
+   // Various functions here may send messages that may result in the
+   // listeners being invoked, and potentially cause the destruction of the
+   // window or fullscreen being toggled from inside this function.
+@@ -427,6 +473,9 @@ void Win32Window::ApplyNewFullscreen() {
+ }
+ 
+ void Win32Window::ApplyNewDesiredLogicalSize() {
++  if (app_parent) {
++    return;
++  }
+   if (IsFullscreen()) {
+     // Update the placement that will be restored when exiting fullscreen, in
+     // the DPI it was saved with (the exit rescales it if the DPI has changed).
+@@ -553,7 +602,7 @@ void Win32Window::LoadAndApplyIcon(const void* buffer, size_t size,
+ }
+ 
+ void Win32Window::ApplyNewMainMenu(MenuItem* old_main_menu) {
+-  if (IsFullscreen()) {
++  if (app_parent || IsFullscreen()) {
+     // The menu will be set when exiting fullscreen.
+     return;
+   }
+@@ -567,7 +616,7 @@ void Win32Window::ApplyNewMainMenu(MenuItem* old_main_menu) {
+ }
+ 
+ void Win32Window::CompleteMainMenuItemsUpdateImpl() {
+-  if (IsFullscreen()) {
++  if (app_parent || IsFullscreen()) {
+     return;
+   }
+   DrawMenuBar(hwnd_);
+@@ -1074,6 +1123,40 @@ LRESULT Win32Window::WndProc(HWND hWnd, UINT message, WPARAM wParam,
+                ? 0
+                : DefWindowProc(hWnd, message, wParam, lParam);
+   }
++  if (app_parent) {
++    switch (message) {
++      case WM_SYSKEYDOWN:
++      case WM_SYSKEYUP:
++        if (app_key_hook) {
++          app_key_hook(VirtualKey(wParam), message == WM_SYSKEYDOWN,
++                       !!(lParam & (LPARAM(1) << 30)), true);
++        }
++        return 0;
++      case WM_SYSCHAR:  // Windows beeps for every Alt+key otherwise.
++      case WM_DROPFILES:
++        return 0;
++      case WM_CLOSE:
++        if (app_key_hook) {
++          app_key_hook(VirtualKey::kF4, true, false, true);
++        }
++        return 0;
++      case WM_PAINT: {
++        // Inside another window, ValidateRect alone is not enough: Windows asks
++        // for a repaint again and again.
++        PAINTSTRUCT paint;
++        BeginPaint(hWnd, &paint);
++        EndPaint(hWnd, &paint);
++        if (batched_size_update_depth_) {
++          batched_size_update_contained_wm_paint_ = true;
++        } else {
++          OnPaint();
++        }
++        return 0;
++      }
++      default:
++        break;
++    }
++  }
+   if (message >= WM_KEYFIRST && message <= WM_KEYLAST) {
+     WindowDestructionReceiver destruction_receiver(this);
+     // Returning immediately anyway - no need to check
+diff --git a/src/xenia/ui/window_win.h b/src/xenia/ui/window_win.h
+index 3ebf661..9b8ef48 100644
+--- a/src/xenia/ui/window_win.h
++++ b/src/xenia/ui/window_win.h
+@@ -40,6 +40,10 @@ class Win32Window : public Window {
+ 
+   uint32_t GetMediumDpi() const override;
+ 
++  void ShowEmbedded(bool show) override;
++  void PlaceEmbedded(int32_t x, int32_t y, uint32_t width,
++                     uint32_t height) override;
++
+  protected:
+   bool OpenImpl() override;
+   void RequestCloseImpl() override;
