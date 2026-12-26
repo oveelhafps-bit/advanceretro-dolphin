@@ -1408,8 +1408,10 @@ namespace
 	bool OnMessageBox(SimpleMessageBoxType type, std::string_view message)
 	{
 		XELOGE("AdvanceRetro: {}", message);
-		if (type != SimpleMessageBoxType::Help)
-			Notice(message);
+		if (type == SimpleMessageBoxType::Help)
+			return true;
+		const auto has = [&](std::string_view text) { return message.find(text) != std::string_view::npos; };
+		Notice(has("graphics device was lost") ? "A placa de vídeo parou de responder, e o jogo fechou." : has("Exception encountered") || has("fatal error") ? "O emulador parou por um erro neste jogo." : message);
 		return true;
 	}
 

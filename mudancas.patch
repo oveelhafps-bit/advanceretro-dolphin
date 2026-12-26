@@ -395,10 +395,21 @@ index 4bb09eb..b9acbae 100644
    std::u16string wide_message = xe::to_utf16(message);
    DWORD type_flags = MB_OK | MB_APPLMODAL | MB_SETFOREGROUND;
 diff --git a/src/xenia/emulator.cc b/src/xenia/emulator.cc
-index acc5ad5..a442985 100644
+index acc5ad5..5a55ac6 100644
 --- a/src/xenia/emulator.cc
 +++ b/src/xenia/emulator.cc
-@@ -1247,16 +1247,43 @@ void Emulator::Pause() {
+@@ -149,7 +149,9 @@ Emulator::Emulator(const std::filesystem::path& command_line,
+   // Show a disclaimer that links to the quickstart
+   // guide the first time they ever open the emulator
+   uint64_t persistent_flags = GetPersistentEmulatorFlags();
+-  if (!(persistent_flags & EmulatorFlagDisclaimerAcknowledged)) {
++  // AdvanceRetro: nenhuma janela solta por cima do app
++  if (!xe::simple_message_box_hook &&
++      !(persistent_flags & EmulatorFlagDisclaimerAcknowledged)) {
+     if ((MessageBoxW(
+              nullptr,
+              L"DISCLAIMER: Xenia is not for enabling illegal activity, and "
+@@ -1247,16 +1249,43 @@ void Emulator::Pause() {
    auto current_thread = kernel::XThread::IsInThread()
                              ? kernel::XThread::GetCurrentThread()
                              : nullptr;
@@ -448,7 +459,7 @@ index acc5ad5..a442985 100644
  
    XELOGD("! EMULATOR PAUSED !");
  }
-@@ -1268,22 +1295,14 @@ void Emulator::Resume() {
+@@ -1268,22 +1297,14 @@ void Emulator::Resume() {
    paused_ = false;
    XELOGD("! EMULATOR RESUMED !");
  
@@ -523,6 +534,21 @@ index 9516979..942f81b 100644
 +  std::atomic<uint32_t> guest_swap_count_{0};
  
    std::atomic<float> frame_rate_frames_per_second_{0.0f};
+ 
+diff --git a/src/xenia/ui/native_crash_dialog.cc b/src/xenia/ui/native_crash_dialog.cc
+index 1ccce52..5693588 100644
+--- a/src/xenia/ui/native_crash_dialog.cc
++++ b/src/xenia/ui/native_crash_dialog.cc
+@@ -42,7 +42,9 @@ std::string FormatNativeCrashDialogText(const CrashReport& report) {
+ }
+ 
+ void ShowNativeCrashDialog(const CrashReport& report, const Window* window) {
+-  if (ShowPlatformNativeCrashDialog(report, window)) {
++  // AdvanceRetro: o app conta o que houve, sem janela solta
++  if (!simple_message_box_hook &&
++      ShowPlatformNativeCrashDialog(report, window)) {
+     return;
+   }
  
 diff --git a/src/xenia/ui/window.cc b/src/xenia/ui/window.cc
 index 7bda8d3..684801c 100644
@@ -884,3 +910,27 @@ index 3ebf661..9b8ef48 100644
   protected:
    bool OpenImpl() override;
    void RequestCloseImpl() override;
+diff --git a/src/xenia/ui/windowed_app_main_win.cc b/src/xenia/ui/windowed_app_main_win.cc
+index ab25a66..e7bc32b 100644
+--- a/src/xenia/ui/windowed_app_main_win.cc
++++ b/src/xenia/ui/windowed_app_main_win.cc
+@@ -14,6 +14,7 @@
+ #include "xenia/base/cvar.h"
+ #include "xenia/base/main_win.h"
+ #include "xenia/base/platform_win.h"
++#include "xenia/base/system.h"
+ #include "xenia/emulator.h"
+ #include "xenia/kernel/kernel_state.h"
+ #include "xenia/kernel/util/shim_utils.h"
+@@ -90,6 +91,11 @@ struct HostExceptionReport {
+   }
+ 
+   void DisplayExceptionMessage() {
++    if (xe::simple_message_box_hook &&
++        xe::simple_message_box_hook(xe::SimpleMessageBoxType::Error,
++                                    Report_Scratchbuffer)) {
++      return;
++    }
+     MessageBoxA(nullptr, Report_Scratchbuffer, "Unhandled Exception in Xenia",
+                 MB_ICONERROR);
+   }
