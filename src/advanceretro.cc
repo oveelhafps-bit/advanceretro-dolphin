@@ -966,9 +966,15 @@ namespace
 				s_state.emulator->Pause();
 			else
 				s_state.emulator->Resume();
-			SendState(stop ? "paused" : "running");
 			lock.lock();
 			s_state.pause_done = stop;
+			// parar leva um instante: se a pessoa já mudou de ideia, avisar agora faria o app pausar de novo
+			if (s_state.pause_wanted == stop)
+			{
+				lock.unlock();
+				SendState(stop ? "paused" : "running");
+				lock.lock();
+			}
 		}
 	}
 
@@ -1496,7 +1502,7 @@ bool PrepareProfile()
 		}
 	}
 	kernel::xam::ProfileManager* const profiles = kernel->xam_state()->profile_manager();
-	return profiles->GetAccountCount() || profiles->CreateProfile("Jogador", true);
+	return profiles->GetAccountCount() || profiles->CreateProfile("Jogador", true, true);
 }
 
 void Preparing(bool on)
