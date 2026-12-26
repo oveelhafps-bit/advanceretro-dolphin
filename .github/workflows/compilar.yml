@@ -1,0 +1,149 @@
+name: Compilar o PS2 (Windows)
+
+# O PCSX2 da versão em BASE com o modo integrado do AdvanceRetro (aplicar.py), compilado e testado num Windows de verdade.
+on:
+  push:
+    branches: [ps2]
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  windows:
+    name: PS2 próprio para Windows x64
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 180
+    env:
+      POWERSHELL_TELEMETRY_OPTOUT: 1
+    steps:
+      - name: Baixar o AdvanceRetro
+        uses: actions/checkout@v4
+        with:
+          path: ar
+
+      - name: Baixar o PCSX2 da versão base
+        shell: bash
+        run: |
+          BASE=$(tr -d ' \r\n' < ar/BASE)
+          echo "BASE=$BASE" >> "$GITHUB_ENV"
+          git clone --depth 1 --branch "$BASE" https://github.com/PCSX2/pcsx2 pcsx2
+
+      - name: Aplicar o modo integrado
+        run: python ar/aplicar.py pcsx2
+
+      - name: Baixar os patches de jogos do PCSX2
+        shell: cmd
+        working-directory: pcsx2/bin/resources
+        run: aria2c -Z "https://github.com/PCSX2/pcsx2_patches/releases/latest/download/patches.zip"
+
+      - name: Pegar as dependências já compiladas
+        id: cache-deps
+        uses: actions/cache/restore@v4
+        with:
+          path: pcsx2/deps
+          key: windows-x64-deps-${{ hashFiles('pcsx2/.github/workflows/scripts/windows/build-dependencies.bat', 'pcsx2/.github/workflows/scripts/common/*.patch') }}
+
+      - name: Compilar as dependências (só na primeira vez)
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+        env:
+          DEBUG: 0
+          BUILD_FFMPEG: 1
+        shell: cmd
+        # sem entrada (nul): se algo falhar, o "pause" do script não deixa a execução parada
+        run: call pcsx2\.github\workflows\scripts\windows\build-dependencies.bat < nul
+
+      # guarda logo aqui: mesmo que a compilação do emulador falhe depois, a próxima não recomeça do zero
+      - name: Guardar as dependências para as próximas vezes
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: pcsx2/deps
+          key: ${{ steps.cache-deps.outputs.cache-primary-key }}
+
+      - name: Achar o Visual Studio
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`call vswhere -latest -property installationPath`) do set "VSINSTPATH=%%i"
+          echo VCVARSPATH=%VSINSTPATH%\VC\Auxiliary\Build\vcvars64.bat>>%GITHUB_ENV%
+
+      - name: Configurar
+        shell: cmd
+        working-directory: pcsx2
+        run: |
+          call "%VCVARSPATH%" || exit /b
+          cmake . -B build "-DCMAKE_PREFIX_PATH=%cd%\deps" -DQT_BUILD=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON -DDISABLE_ADVANCE_SIMD=ON -G Ninja
+
+      - name: Compilar
+        shell: cmd
+        working-directory: pcsx2
+        run: |
+          call "%VCVARSPATH%" || exit /b
+          cmake --build build --config Release || exit /b
+          cmake --install build --config Release || exit /b
+          del bin\resources\fonts\Twemoji*
+
+      - name: Testes do PCSX2
+        shell: cmd
+        working-directory: pcsx2
+        run: |
+          call "%VCVARSPATH%" || exit /b
+          set PATH=%PATH%;%GITHUB_WORKSPACE%\pcsx2\bin
+          cmake --build build --config Release --target unittests
+
+      - name: Marca do modo integrado e código das nossas mudanças
+        shell: bash
+        run: |
+          printf '{"emu":"pcsx2","proto":6,"base":"%s","advanceretro":"%s","codigo":"https://github.com/%s/tree/%s"}\n' "$BASE" "$GITHUB_SHA" "$GITHUB_REPOSITORY" "$GITHUB_SHA" > pcsx2/bin/advanceretro-integrado.json
+          mkdir -p pcsx2/bin/codigo-advanceretro
+          cp ar/src/AdvanceRetro.h ar/src/AdvanceRetro.cpp ar/aplicar.py ar/BASE ar/README.md ar/LICENSE pcsx2/bin/codigo-advanceretro/
+          test -f pcsx2/bin/pcsx2-qt.exe
+
+      - name: Guardar o emulador pronto
+        uses: actions/upload-artifact@v4
+        with:
+          name: AdvanceRetro-PS2
+          path: |
+            pcsx2/bin
+            !pcsx2/bin/**/*.bsc
+            !pcsx2/bin/**/*.exp
+            !pcsx2/bin/**/*.ilk
+            !pcsx2/bin/**/*.iobj
+            !pcsx2/bin/**/*.ipdb
+            !pcsx2/bin/**/*.pdb
+            !pcsx2/bin/**/*.lib
+
+  testar:
+    name: Testar no Windows
+    needs: windows
+    runs-on: windows-2025
+    timeout-minutes: 40
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: ar }
+      - name: Windows em português do Brasil
+        shell: pwsh
+        run: |
+          Set-Culture pt-BR
+          Set-WinHomeLocation -GeoId 32
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@v4
+        with: { name: AdvanceRetro-PS2, path: emulador }
+      - name: Electron
+        run: mkdir el && cd el && npm init -y > /dev/null && npm i --no-audit --no-fund electron@44.9.3 && node node_modules/electron/install.js
+      - name: Testar
+        run: |
+          falhou=0
+          for m in disco pausado queda; do
+            echo "== $m"; rm -rf copia; cp -r emulador copia; mkdir -p "saida/$m"
+            PCSX2="$(cygpath -w "$PWD/copia/pcsx2-qt.exe")" SAIDA="$(cygpath -w "$PWD/saida/$m")" MODO=$m timeout 480 el/node_modules/electron/dist/electron.exe ar/teste/janela.cjs || falhou=1
+            taskkill //F //IM pcsx2-qt.exe > /dev/null 2>&1 || true
+          done
+          exit $falhou
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: resultado-do-teste, path: saida }
