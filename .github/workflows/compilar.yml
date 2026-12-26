@@ -14,6 +14,7 @@ permissions:
 jobs:
   windows:
     name: PS2 próprio para Windows x64
+    if: ${{ !contains(github.event.head_commit.message, '[so testar') }}
     runs-on: windows-2025-vs2026
     timeout-minutes: 180
     env:
@@ -118,6 +119,7 @@ jobs:
   testar:
     name: Testar no Windows
     needs: windows
+    if: ${{ !cancelled() && (needs.windows.result == 'success' || contains(github.event.head_commit.message, '[so testar')) }}
     runs-on: windows-2025
     timeout-minutes: 40
     defaults: { run: { shell: bash } }
@@ -131,18 +133,28 @@ jobs:
           Set-WinHomeLocation -GeoId 32
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
-      - uses: actions/download-artifact@v4
-        with: { name: AdvanceRetro-PS2, path: emulador }
+      # "[so testar 123]" na mensagem do envio: usa o emulador da compilação 123, sem compilar de novo
+      - name: Pegar o emulador
+        env: { GH_TOKEN: "${{ github.token }}", MENSAGEM: "${{ github.event.head_commit.message }}" }
+        run: |
+          N="$(echo "$MENSAGEM" | grep -o 'so testar [0-9]*' | grep -o '[0-9]*' || true)"; N="${N:-$GITHUB_RUN_ID}"; echo "compilação $N"
+          gh run download "$N" -R "$GITHUB_REPOSITORY" -n AdvanceRetro-PS2 -D emulador; sha256sum emulador/pcsx2-qt.exe
       - name: Electron
         run: mkdir el && cd el && npm init -y > /dev/null && npm i --no-audit --no-fund electron@44.9.3 && node node_modules/electron/install.js
       - name: Testar
         run: |
           falhou=0
-          for m in disco pausado queda; do
-            echo "== $m"; rm -rf copia; cp -r emulador copia; mkdir -p "saida/$m"
-            PCSX2="$(cygpath -w "$PWD/copia/pcsx2-qt.exe")" SAIDA="$(cygpath -w "$PWD/saida/$m")" MODO=$m timeout 480 el/node_modules/electron/dist/electron.exe ar/teste/janela.cjs || falhou=1
-            taskkill //F //IM pcsx2-qt.exe > /dev/null 2>&1 || true
-          done
+          roda() { # nome, modo
+            echo "== $1"; rm -rf copia; cp -r emulador copia; mkdir -p "saida/$1"
+            # se o teste parar no meio, a foto e as pilhas mostram onde
+            ( sleep 150; powershell -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; \$b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; \$i=New-Object System.Drawing.Bitmap \$b.Width,\$b.Height; [System.Drawing.Graphics]::FromImage(\$i).CopyFromScreen(0,0,0,0,\$i.Size); \$i.Save('$(cygpath -w "$PWD/saida/$1/parado.png")')" ) & VIGIA=$!
+            PCSX2="$(cygpath -w "$PWD/copia/pcsx2-qt.exe")" SAIDA="$(cygpath -w "$PWD/saida/$1")" MODO=$2 timeout 300 el/node_modules/electron/dist/electron.exe ar/teste/janela.cjs || falhou=1
+            kill $VIGIA 2> /dev/null || true; taskkill //F //IM pcsx2-qt.exe > /dev/null 2>&1 || true; cp copia/logs/emulog.txt "saida/$1/" 2> /dev/null || true
+          }
+          roda queda queda
+          COM_PLACA=1 roda disco-com-placa disco
+          roda disco disco
+          roda pausado pausado
           exit $falhou
       - uses: actions/upload-artifact@v4
         if: always()

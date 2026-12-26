@@ -1,5 +1,5 @@
 // O PS2 compilado, com o modo integrado, dentro de uma janela do Electron, com o disco livre de teste/disco e a BIOS livre. Windows.
-//   PCSX2 = pcsx2-qt.exe; SAIDA = pasta das fotos; MODO = disco | queda | pausado
+//   PCSX2 = pcsx2-qt.exe; SAIDA = pasta das fotos; COM_PLACA = 1 deixa o Electron usar a placa de vídeo; MODO = disco | queda | pausado
 //   electron teste\janela.cjs
 'use strict';
 const { app, BrowserWindow, nativeImage } = require('electron'), { spawn, execFileSync } = require('child_process'), fs = require('fs'), path = require('path'), net = require('net'), os = require('os'), crypto = require('crypto');
@@ -21,7 +21,7 @@ const foto = n => { const arq = path.join(SAIDA, n + '.png'); try { ps(`Add-Type
 const cores = arq => { const i = nativeImage.createFromPath(arq), L = i.getSize().width; if (!L) return 0; const b = i.toBitmap(), c = new Set(); for (let y = 100; y < 600; y += 7) for (let x = 130; x < 870; x += 7) { const k = (y * L + x) * 4; c.add((b[k] >> 5) << 6 | (b[k + 1] >> 5) << 3 | b[k + 2] >> 5); } return c.size; };
 const evs = []; let ruins = 0; const ok = (n, c, i = '') => { if (!c) ruins++; console.log((c ? 'OK    ' : 'FALHA ') + n + (i !== '' && i != null ? ' :: ' + i : '')); return !!c; };
 const ate = async (f, ms = 8000) => { const t = Date.now(); while (Date.now() - t < ms) { const r = await f(); if (r) return r; await sleep(100); } return null; };
-app.disableHardwareAcceleration(); process.on('unhandledRejection', e => { console.log('FALHA', e && e.stack || e); app.exit(1); });
+if (!process.env.COM_PLACA) app.disableHardwareAcceleration(); const T0 = Date.now(); setInterval(() => console.log(`    ${Math.round((Date.now() - T0) / 1000)} s, ${evs.length} avisos`), 15000); process.on('unhandledRejection', e => { console.log('FALHA', e && e.stack || e); app.exit(1); });
 
 app.whenReady().then(async () => {
   fs.mkdirSync(path.join(CASA, 'inis'), { recursive: true }); fs.mkdirSync(path.join(CASA, 'bios'), { recursive: true }); fs.writeFileSync(path.join(CASA, 'portable.ini'), '');
