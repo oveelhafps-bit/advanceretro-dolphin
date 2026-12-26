@@ -26,7 +26,7 @@ defaults:
 jobs:
   windows:
     name: Windows
-    if: ${{ !inputs.compilacao }}
+    if: ${{ !inputs.compilacao && !contains(github.event.head_commit.message, '[so testar') }}
     runs-on: windows-2025
     timeout-minutes: 340
     steps:
@@ -83,7 +83,7 @@ jobs:
   testar:
     name: Testar no Windows
     needs: [windows]
-    if: ${{ !cancelled() && (needs.windows.result == 'success' || inputs.compilacao) }}
+    if: ${{ !cancelled() && (needs.windows.result == 'success' || inputs.compilacao || contains(github.event.head_commit.message, '[so testar')) }}
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
@@ -96,10 +96,13 @@ jobs:
           Set-WinHomeLocation -GeoId 32
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
-      - uses: actions/download-artifact@v4
-        with: { name: AdvanceRetro-Xbox360, path: emulador, run-id: "${{ inputs.compilacao || github.run_id }}", github-token: "${{ github.token }}" }
-      - uses: actions/download-artifact@v4
-        with: { name: simbolos, path: simbolos, run-id: "${{ inputs.compilacao || github.run_id }}", github-token: "${{ github.token }}" }
+      # "[so testar 123]" na mensagem do envio: usa o emulador da compilação 123, sem compilar de novo
+      - name: Pegar o emulador
+        env: { GH_TOKEN: "${{ github.token }}", MENSAGEM: "${{ github.event.head_commit.message }}", PEDIDA: "${{ inputs.compilacao }}" }
+        run: |
+          N="${PEDIDA:-$(echo "$MENSAGEM" | grep -o 'so testar [0-9]*' | grep -o '[0-9]*' || true)}"; N="${N:-$GITHUB_RUN_ID}"; echo "compilação $N"
+          gh run download "$N" -R "$GITHUB_REPOSITORY" -n AdvanceRetro-Xbox360 -D emulador; gh run download "$N" -R "$GITHUB_REPOSITORY" -n simbolos -D simbolos
+          sha256sum emulador/Xenia-AdvanceRetro.exe; cat emulador/advanceretro-integrado.json
       - name: Electron e vídeo por software
         env:
           GH_TOKEN: ${{ github.token }}
@@ -113,10 +116,10 @@ jobs:
           curl -sSfL -o vk.zip https://sdk.lunarg.com/sdk/download/latest/windows/vulkan-runtime-components.zip && 7z x -y -ovk vk.zip > /dev/null
           cp "$(find vk -path '*x64*' -name vulkan-1.dll | head -1)" /c/Windows/System32/
           reg add 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers' //v "$(cygpath -w "$PWD/mesa/x64/lvp_icd.x86_64.json")" //t REG_DWORD //d 0 //f
-          choco install -y --no-progress llvm > /dev/null; PATH="/c/Program Files/LLVM/bin:$PATH"; mkdir jogo; python ar/teste/montar.py jogo/default.xex | tee placar.txt
+          mkdir jogo; cp ar/teste/teste-x360.xex jogo/default.xex # feito com teste/montar.py (o clang do Windows não faz programas de PowerPC)
       - name: Testar
         run: |
-          falhou=0; export PLACAR=0x$(grep -o 'em [0-9a-f]*' placar.txt | cut -c4-) JOGO="$(cygpath -w "$PWD/jogo/default.xex")"
+          falhou=0; export PLACAR=0x$(grep -o 'em [0-9a-f]*' ar/teste/placar.txt | cut -c4-) JOGO="$(cygpath -w "$PWD/jogo/default.xex")"
           roda() { # nome, modo, opções
             echo "== $1"; mkdir -p "saida/$1"
             MAIS="$3" XENIA="$(cygpath -w "$PWD/emulador/Xenia-AdvanceRetro.exe")" SAIDA="$(cygpath -w "$PWD/saida/$1")" MODO=$2 timeout 420 el/node_modules/electron/dist/electron.exe ar/teste/janela.cjs || falhou=1
