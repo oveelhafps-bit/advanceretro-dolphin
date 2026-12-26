@@ -325,9 +325,10 @@ namespace
 	{
 		if (!std::isfinite(v) || v < 0.0)
 			v = 0.0;
-		char buf[32];
-		std::snprintf(buf, sizeof(buf), "%.2f", v);
-		return buf;
+		// sem snprintf: no Windows em português ele escreve 59,94, com vírgula
+		const unsigned long long cents = static_cast<unsigned long long>(std::llround(std::min(v, 1e9) * 100.0));
+		const std::string frac = std::to_string(cents % 100);
+		return std::to_string(cents / 100) + (frac.size() < 2 ? ".0" : ".") + frac;
 	}
 
 	void Send(const std::string& json)
